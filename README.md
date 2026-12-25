@@ -86,7 +86,7 @@ Tanks&Temples at full size with the default preset, scored on the held-out views
 
 These runs used llvmpipe, Mesa's CPU implementation of Vulkan, on 4 cores, where training took about 30 minutes per
 scene. **Speed on a real GPU has not been measured**, so the original's subsecond training time is not claimed here.
-The other 11 benchmark scenes and the quality preset have not been run. Peak device memory was 4.7 GB.
+The other 11 benchmark scenes have not been run, and the quality preset only on truck at 1/8 size. Peak device memory was 4.7 GB.
 
 ## Tests
 
