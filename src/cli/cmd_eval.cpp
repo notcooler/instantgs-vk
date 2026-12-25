@@ -65,10 +65,11 @@ int cmdEval(const Args& a) {
        {"-i", "images_2", "--compact_box_mult", "0.25", "--lambda_dssim", "0.65"}, "50"},
       {tat, {"truck", "train"}, {"-i", "images", "--compact_box_mult", "0.7", "--lambda_dssim", "1"}, "15"},
       {db, {"drjohnson", "playroom"}, {"-i", "images", "--compact_box_mult", "0.25", "--lambda_dssim", "0.65"}, "15"}};
+  const bool filter = !only.empty();
   Args train, render, scenes;
   for (const auto& g : groups)
     for (const auto& name : g.scenes) {
-      if (!only.empty() && !only.erase(name)) continue;
+      if (filter && !only.erase(name)) continue;
       scenes.push_back(name);
       const std::string model = (std::filesystem::path(out) / name).string();
       train.insert(train.end(), {"--scene", "-s", (std::filesystem::path(g.dataset) / name).string(), "-m", model,
