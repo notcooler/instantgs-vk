@@ -15,7 +15,7 @@ Converts the public LPIPS v0.1 (VGG16) checkpoints into the single file that sco
   --vgg FILE   torchvision VGG16 checkpoint
   --lin FILE   LPIPS v0.1 linear layers
   -o FILE      output, default ~/.cache/instantgs/lpips_vgg.igs
-  --fp16       16-bit convolution weights: 29 MB instead of 59 MB, scores change by about 2e-5
+  --fp16       16-bit convolution weights: 29 MB instead of 59 MB, scores change by up to 1e-4
 
 The file is found automatically at $INSTANTGS_LPIPS, as lpips_vgg.igs beside the executable, or at the default output.
 )";

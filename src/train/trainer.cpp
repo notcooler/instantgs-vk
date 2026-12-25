@@ -160,14 +160,15 @@ TrainResult trainModel(Context& ctx, Model& model, const TrainOptions& opt, cons
     cmd.zone("backward");
     raster.backward(cmd, in, s.collect_densification_stats, float(opt.freq_transmittance_threshold));
     cmd.barrier();
+    cmd.zone("adam");
+    optimizer.step(cmd, i, model, raster.frame(), in, raster.gate());
+    cmd.barrier();
+    // As upstream, the statistics read the parameters that this Adam step just wrote.
     if (in.stats) {
       cmd.zone("freq stats");
       freq.update(cmd, model, raster.frame(), in, maps, opt.seed, i, raster.gate());
       cmd.barrier();
     }
-    cmd.zone("adam");
-    optimizer.step(cmd, i, model, raster.frame(), in, raster.gate());
-    cmd.barrier();
     const int slot = i % Context::kFramesInFlight;
     cmd.copy(raster.gate(), readback, sizeof(Gate), 0, slot * sizeof(Gate));
     pending.push_back({ctx.submit(cmd), slot});
