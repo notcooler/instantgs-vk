@@ -1,0 +1,13 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Indirect arguments of expand_large: one workgroup per large splat, in rows of 32768.
+#include "raster/params.glsl"
+layout(local_size_x = 1) in;
+void main() {
+  uint n = p.counters.v[C_LARGE];
+  p.counters.v[C_LARGE_ARGS] = min(n, 32768u);
+  p.counters.v[C_LARGE_ARGS + 1u] = (n + 32767u) / 32768u;
+  p.counters.v[C_LARGE_ARGS + 2u] = 1u;
+}

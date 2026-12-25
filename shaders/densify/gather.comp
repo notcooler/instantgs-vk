@@ -1,0 +1,26 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+// dst[j] = src[order[j]], WORDS uints per row of which the first p.copy_words are live (the others stay as they are).
+layout(constant_id = 0) const uint WORDS = 1;
+layout(buffer_reference, scalar) readonly buffer Params {
+  U32 src, dst, order, parent;
+  uint n, copy_words, mode /* 0 copy, 1 zero reset rows, 2 restart the gradient window */;
+  uint append_start /* rows from here on read parent[row - append_start] */, reset_meta;
+};
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint j = gl_GlobalInvocationID.x;
+  if (j >= p.n) return;
+  uint entry = p.order.v[j], from = entry & 0x7fffffffu;
+  bool reset = (entry >> 31) != 0;
+  if (from >= p.append_start) from = p.parent.v[from - p.append_start];
+  for (uint w = 0; w < WORDS && w < p.copy_words; ++w) {
+    uint value;
+    if (p.mode == 0) value = p.src.v[from * WORDS + w];
+    else if (p.mode == 1) value = reset ? 0 : p.src.v[from * WORDS + w];
+    else value = w + 1 < WORDS ? 0 : reset ? p.reset_meta : p.src.v[from * WORDS + w] & 0xffff0000u;
+    p.dst.v[j * WORDS + w] = value;
+  }
+}

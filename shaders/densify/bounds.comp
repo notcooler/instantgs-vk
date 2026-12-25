@@ -1,0 +1,24 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+// Min and max of the selected positions as ordered bits: bounds[0..2] = min (preset to ~0), [3..5] = max (0).
+layout(buffer_reference, scalar) readonly buffer Params { V3F xyz; U32 ids, bounds; uint n; };
+layout(push_constant) uniform PC { Params p; };
+shared uint lo_s[3], hi_s[3];
+void main() {
+  if (gl_LocalInvocationIndex < 3) { lo_s[gl_LocalInvocationIndex] = ~0u; hi_s[gl_LocalInvocationIndex] = 0; }
+  barrier();
+  uint i = gl_GlobalInvocationID.x;
+  if (i < p.n) {
+    vec3 x = p.xyz.v[p.ids.v[i]];
+    for (int c = 0; c < 3; ++c) {
+      uint u = orderedBits(x[c]);
+      atomicMin(lo_s[c], u);
+      atomicMax(hi_s[c], u);
+    }
+  }
+  barrier();
+  uint c = gl_LocalInvocationIndex;
+  if (c < 3) { atomicMin(p.bounds.v[c], lo_s[c]); atomicMax(p.bounds.v[3 + c], hi_s[c]); }
+}

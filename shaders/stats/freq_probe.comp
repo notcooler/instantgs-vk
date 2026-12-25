@@ -1,0 +1,62 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+#include "stats/freq_types.glsl"
+#include "stats/freq_common.glsl"
+layout(local_size_x = 27, local_size_y = 4) in;  // one invocation per probe cell of four active Gaussians
+
+// Sum over channels of |dL/dcolor|, zero-padded bilinear.
+float imageGradMagnitude(uint view_base, int W, int H, vec2 at) {
+  vec2 f0 = floor(at);
+  ivec2 i0 = ivec2(f0);
+  vec2 w1 = at - f0;
+  float sum = 0.0;
+  for (int dy = 0; dy <= 1; ++dy)
+    for (int dx = 0; dx <= 1; ++dx) {
+      ivec2 q = i0 + ivec2(dx, dy);
+      if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H) continue;
+      float w = (dy == 1 ? w1.y : 1.0 - w1.y) * (dx == 1 ? w1.x : 1.0 - w1.x);
+      uvec2 packed = p.pixel_grad.v[view_base + uint(q.y * W + q.x)];
+      vec2 rg = abs(unpackHalf2x16(packed.x));
+      sum += w * (rg.x + rg.y + abs(unpackHalf2x16(packed.y).x));
+    }
+  return sum;
+}
+
+void main() {
+  uint item = (gl_WorkGroupID.y * 32768u + gl_WorkGroupID.x) * 4u + gl_LocalInvocationID.y;
+  if (item >= p.list.v[0]) return;
+  int pid = int(gl_LocalInvocationID.x);
+  uint idx = p.list.v[4u + 2u * item], active_bits = p.list.v[5u + 2u * item];
+  uint cell = uint(p.probe_slot.v[idx]) * uint(PROBE_CELLS) + uint(pid);
+  mat3 Rl = rotationMatrix(p.rotation.v[idx]);
+  vec3 scale = exp(vec3(p.scaling.v[idx * 3u], p.scaling.v[idx * 3u + 1u], p.scaling.v[idx * 3u + 2u]));
+  vec3 local = vec3(probeCellX(pid) - 1, probeCellY(pid) - 1, probeCellZ(pid) - 1) * p.probe_radius * scale;
+  uint seen = 0u, high = 0u;
+  float lossgrad = 0.0;
+  for (uint c = 0u; c < p.views; ++c) {
+    if (((active_bits >> c) & 1u) == 0u) continue;
+    uint splat = c * p.n + idx;
+    FreqView v = p.view[c];
+    vec2 mean = p.means.v[splat].xy;
+    float depth = p.cov2d_depth.v[splat * 5u + 3u];
+    mat3 Rt = localToView(v, Rl);
+    vec3 pc = vec3((mean.x - v.cx) * (depth * v.inv_fx), (mean.y - v.cy) * (depth * v.inv_fy), depth) + Rt * local;
+    if (!(pc.z > NEAR_PLANE)) continue;
+    float inv_z = 1.0 / pc.z;
+    vec2 ratio = pc.xy * inv_z;
+    vec2 s = vec2(v.fx * ratio.x + v.cx, v.fy * ratio.y + v.cy);
+    if (s.x < 0.0 || s.x >= float(v.width) || s.y < 0.0 || s.y >= float(v.height)) continue;
+    vec3 a2 = projectedAxisLengthsSq(Rt, scale, projectionJacobian(v, ratio, inv_z));
+    float eta_max = sqrt(max(a2.x, max(a2.y, a2.z))) * sampleFrequency(v, s);
+    ++seen;
+    if (eta_max > p.eta_high) ++high;
+    uint base = c * uint(v.width) * uint(v.height);
+    lossgrad += imageGradMagnitude(base, v.width, v.height, s) * v.grad_scale;
+  }
+  if (seen == 0u) return;
+  ProbeCount k = p.probe_count.v[cell];
+  p.probe_count.v[cell] = ProbeCount(uint16_t(uint(k.seen) + seen), uint16_t(uint(k.high) + high));
+  p.probe_lossgrad.v[cell] += lossgrad;
+}

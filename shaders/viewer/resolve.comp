@@ -1,0 +1,16 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// Finished frame -> RGBA8: colour as upstream quantizeU8, or the plain background for an empty model.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar) readonly buffer Params { U32 color; U32 result; uint width, height, empty; vec3 background; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  const uvec2 at = gl_GlobalInvocationID.xy;
+  if (at.x >= p.width || at.y >= p.height) return;
+  const uint i = at.y * p.width + at.x;
+  vec3 c = p.background;
+  if (p.empty == 0) c = vec3(unpackHalf2x16(p.color.v[2 * i]), unpackHalf2x16(p.color.v[2 * i + 1]).x);
+  const uvec3 q = uvec3(clamp(c, 0.0, 1.0) * 255.0 + 0.5);
+  p.result.v[i] = q.r | (q.g << 8) | (q.b << 16) | 0xff000000u;
+}

@@ -1,0 +1,18 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// 2x2 maximum pooling, stride 2, size rounded down. z = image.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar) readonly buffer Params { V4F src, dst; ivec2 size; uint channel_groups; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uvec3 q = gl_GlobalInvocationID;
+  uvec2 size = uvec2(p.size), half_size = size / 2u;
+  if (q.x >= half_size.x || q.y >= half_size.y) return;
+  uint C = p.channel_groups;
+  uint at = ((q.z * size.y + 2u * q.y) * size.x + 2u * q.x) * C;
+  uint o = ((q.z * half_size.y + q.y) * half_size.x + q.x) * C;
+  for (uint c = 0u; c < C; ++c)
+    p.dst.v[o + c] = max(max(p.src.v[at + c], p.src.v[at + C + c]),
+                         max(p.src.v[at + size.x * C + c], p.src.v[at + (size.x + 1u) * C + c]));
+}

@@ -1,0 +1,13 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// list[0] active Gaussians -> list[1..3] workgroups of freq_probe (4 Gaussians each, 2D to respect the group limit)
+layout(local_size_x = 1) in;
+layout(buffer_reference, scalar) readonly buffer Params { U32 list; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint n = (p.list.v[0] + 3u) / 4u;
+  p.list.v[1] = min(n, 32768u);
+  p.list.v[2] = (n + 32767u) / 32768u;
+  p.list.v[3] = 1u;
+}

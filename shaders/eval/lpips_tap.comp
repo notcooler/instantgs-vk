@@ -1,0 +1,38 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// Weighted squared distance of the channel-normalized features of images 0 and 1, summed over the pixels
+// [lo, hi) of the tile. One partial sum per workgroup.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar) readonly buffer Params {
+  V4F features, lin; F32 partials; ivec2 size, lo, hi; uint channel_groups;
+};
+layout(push_constant) uniform PC { Params p; };
+shared float values[64];
+void main() {
+  ivec2 q = p.lo + ivec2(gl_GlobalInvocationID.xy);
+  float d = 0.0;
+  if (all(lessThan(q, p.hi))) {
+    uint C = p.channel_groups;
+    uint a = uint(q.y * p.size.x + q.x) * C, b = a + uint(p.size.x * p.size.y) * C;
+    float na = 0.0, nb = 0.0;
+    for (uint c = 0u; c < C; ++c) {
+      vec4 x = p.features.v[a + c], y = p.features.v[b + c];
+      na += dot(x, x);
+      nb += dot(y, y);
+    }
+    na = 1.0 / (sqrt(na) + 1e-10);
+    nb = 1.0 / (sqrt(nb) + 1e-10);
+    for (uint c = 0u; c < C; ++c) {
+      vec4 e = p.features.v[a + c] * na - p.features.v[b + c] * nb;
+      d += dot(p.lin.v[c], e * e);
+    }
+  }
+  values[gl_LocalInvocationIndex] = d;
+  barrier();
+  if (gl_LocalInvocationIndex == 0) {
+    float sum = 0.0;
+    for (int i = 0; i < 64; ++i) sum += values[i];
+    p.partials.v[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = sum;
+  }
+}

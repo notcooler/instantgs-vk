@@ -49,12 +49,25 @@ HostModel loadPly(const std::string& path);                  // upstream format 
 void uploadModel(Context& ctx, const HostModel& h, Model& model);    // render-only model
 HostModel downloadModel(Context& ctx, const Model& model);
 
+// CPython's random.Random(seed). Upstream seeds it with 0 per scene and draws, in this order: shuffle(train indices),
+// shuffle(test indices) in Scene.__init__ (done by cmdTrain), then the camera batches.
+class PyRandom {
+public:
+  explicit PyRandom(uint64_t seed);
+  uint32_t bits32();
+  uint32_t below(uint32_t n);      // _randbelow, n >= 1
+  void shuffle(std::vector<int>& v);
+private:
+  uint32_t state[624];
+  int index = 624;
+};
+
 // Camera batches: port of CameraSet.sample_camera_batches. result[iteration] = train-camera rows (iteration >= 1).
 // shapes[row] identifies the image size of that row.
 std::vector<std::vector<int>> sampleCameraBatches(const std::vector<int>& shapes, const CompiledSchedule& s,
-                                                  int iterations, uint64_t seed);
+                                                  int iterations, PyRandom& rng);
 
-// Model-folder files, compatible with upstream (cfg_args name and JSON keys, cameras.json, input.ply, results.json,
+// Model-folder files, compatible with upstream (config.json name and JSON keys, cameras.json, input.ply, results.json,
 // point_cloud/iteration_N/point_cloud.ply).
 void writeConfig(const TrainOptions& o);
 TrainOptions readConfig(const std::string& model_path);
@@ -64,4 +77,9 @@ std::string pointCloudPath(const std::string& model_path, int iteration);
 int findMaxIteration(const std::string& model_path);
 void updateResults(const std::string& model_path, const std::string& method, const std::map<std::string, double>& values,
                    bool replace, const std::vector<std::string>& clear_keys = {});
+// Numeric values of results.json[method]; "Infinity" reads as inf. Throws when the file or the method is missing.
+std::map<std::string, double> readResults(const std::string& model_path, const std::string& method);
+// per_view.json as upstream report_test_scores: scores[metric][i] belongs to names[i]; empty scores remove the method.
+void updatePerView(const std::string& model_path, const std::string& method, const std::vector<std::string>& names,
+                   const std::map<std::string, std::vector<double>>& scores);
 }

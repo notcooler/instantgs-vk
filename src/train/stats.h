@@ -10,9 +10,9 @@ public:
   ~FreqStats();
   // Precomputes the structure-tensor map of one RGBA8 target; returned buffer format is private to this module.
   Buffer structureTensor(const Buffer& target_rgba8, int width, int height);
-  // Records the update for one draw after raster backward and BEFORE Optimizer::step (parameters of this iteration;
-  // check against upstream's ordering). Gated. maps[i] is the structure tensor of view i. Seeds as upstream
-  // freqSeedHash(seed ^ draw_index).
+  // Records the update for one draw AFTER raster backward and AFTER Optimizer::step: upstream launches the Adam step
+  // first, so opacity, scaling and rotation are the updated ones while the frame is that of this iteration's forward.
+  // Gated. maps[i] is the structure tensor of view i. The per-view seed is freqSeedHash(seed ^ (iteration * 8 + i)).
   void update(Cmd& cmd, Model& model, const RasterFrame& frame, const RasterInput& in, const std::vector<Addr>& maps,
               uint64_t seed, int iteration, const Buffer& gate);
   struct Impl;

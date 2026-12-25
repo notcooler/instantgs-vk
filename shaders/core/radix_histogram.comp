@@ -1,0 +1,18 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "core/radix.glsl"
+shared uint h[256];
+void main() {
+  uint n = keyCount(), blocks = (n + BLOCK - 1u) / BLOCK, id = gl_LocalInvocationIndex;
+  h[id] = 0u;
+  barrier();
+  for (uint r = 0u; r < BATCHES; ++r) {
+    uint i = gl_WorkGroupID.x * BLOCK + r * 256u + id;
+    if (i >= n) break;
+    uint lo = p.keys.v[i * p.words], hi = p.words == 2u ? p.keys.v[i * 2u + 1u] : 0u;
+    atomicAdd(h[digitOf(lo, hi)], 1u);
+  }
+  barrier();
+  p.hist.v[id * blocks + gl_WorkGroupID.x] = h[id];
+}

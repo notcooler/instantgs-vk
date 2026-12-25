@@ -1,0 +1,23 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Half colour -> packed RGB8 (upstream quantizeU8). Four pixels (three words) per invocation.
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params { V2U color; U32 dst; uint pixels; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint g = gl_GlobalInvocationID.x * 4u;
+  if (g >= p.pixels) return;
+  uint b[12];
+  for (uint k = 0u; k < 4u; ++k) {
+    uvec2 c = g + k < p.pixels ? p.color.v[g + k] : uvec2(0);
+    uvec3 q = uvec3(clamp(vec3(unpackHalf2x16(c.x), unpackHalf2x16(c.y).x), 0.0, 1.0) * 255.0 + 0.5);
+    b[k * 3u] = q.x;
+    b[k * 3u + 1u] = q.y;
+    b[k * 3u + 2u] = q.z;
+  }
+  for (uint w = 0u; w < 3u; ++w)
+    p.dst.v[gl_GlobalInvocationID.x * 3u + w] =
+        b[w * 4u] | (b[w * 4u + 1u] << 8) | (b[w * 4u + 2u] << 16) | (b[w * 4u + 3u] << 24);
+}

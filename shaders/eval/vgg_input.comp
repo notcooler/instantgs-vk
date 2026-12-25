@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// Crops a tile of image z and applies the LPIPS input scaling. Features are vec4 [image][y][x][channels / 4].
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar) readonly buffer Params { U32 image[2]; V4F dst; ivec2 origin, size; int width; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  ivec3 q = ivec3(gl_GlobalInvocationID);
+  if (q.x >= p.size.x || q.y >= p.size.y) return;
+  uint v = p.image[q.z].v[(p.origin.y + q.y) * p.width + p.origin.x + q.x];
+  vec3 rgb = vec3(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u) / 255.0;
+  p.dst.v[(q.z * p.size.y + q.y) * p.size.x + q.x] =
+      vec4((rgb - vec3(-.030, -.088, -.188)) / vec3(.458, .448, .450), 0.0);
+}

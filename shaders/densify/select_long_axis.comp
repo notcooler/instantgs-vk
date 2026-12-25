@@ -1,0 +1,22 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params {
+  DensStatsRef dens; F32 opacity; U32 flags;
+  uint n, gate; float threshold, child_opacity_scale, min_opacity;
+};
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= p.n) return;
+  float grads, grads_abs;
+  meanGradients(p.dens.v[i], grads, grads_abs);
+  const float eps = 1.0e-8;
+  float x = 1.0 - clamp((grads + eps) / (grads_abs + eps), 0.0, 1.0);
+  float x2 = x * x, x4 = x2 * x2, x8 = x4 * x4;
+  bool selected = abs(grads_abs) * (0.8 + 25.0 * (x8 * x4 * (x2 * x))) >= p.threshold;
+  if (p.gate != 0)
+    selected = selected && sigmoid(childOpacityLogit(p.opacity.v[i], p.child_opacity_scale)) >= p.min_opacity;
+  p.flags.v[i] = uint(selected);
+}

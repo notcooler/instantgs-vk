@@ -1,0 +1,11 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// Logarithmic radii of the displayed model, always from the saved ones so that dragging the slider is reversible.
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params { F32 source; F32 result; uint count; float delta; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  const uint i = gl_WorkGroupID.y * 65535u * 256u + gl_GlobalInvocationID.x;
+  if (i < p.count) p.result.v[i] = p.source.v[i] + p.delta;
+}

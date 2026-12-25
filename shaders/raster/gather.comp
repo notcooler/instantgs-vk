@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// keys[i] = source[order[i]] for the covered splats; MODE 0: depth keys, 1: tile counts.
+#include "raster/params.glsl"
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const uint MODE = 0u;
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= p.counters.v[C_SPLATS]) return;
+  uint splat = p.order.v[i];
+  if (MODE == 0u) p.keys.v[i] = p.depth_key.v[splat];
+  else p.offsets.v[i] = p.tile_count.v[splat];
+}

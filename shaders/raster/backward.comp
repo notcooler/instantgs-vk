@@ -1,0 +1,131 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Gradients of the blended image with respect to every splat, one workgroup per tile. Replays the forward blend front
+// to back; the colour behind splat i is (final colour - colour up to and including i) / transmittance after i, so no
+// checkpoints are needed. Pixel terms of 16 splats at a time are reduced through shared memory (rows, then tile).
+#include "common/atomic_float.glsl"
+#include "common/gaussian.glsl"
+#include "raster/params.glsl"
+#include "raster/tile_blend.glsl"
+layout(constant_id = 0) const uint ABS_GRAD = 0u;
+layout(constant_id = 1) const uint STATS = 0u;
+
+const uint BATCH = 16u, TERMS = 11u;
+shared uint s_splat[ROUND];
+shared vec3 s_conic[ROUND];      // log2-scaled, negative definite (consistent with s_factor)
+shared vec3 s_dlp[128];          // dL/dcolour of each pixel
+shared vec2 s_term[BATCH * 128]; // per splat and pixel: dL/dlog2(alpha) / ln 2, blending weight; reused for row sums
+shared uint s_hit[BATCH];
+shared uint s_live[2];
+
+float rowTerm(uint k) { return (k & 1u) == 0u ? s_term[k >> 1].x : s_term[k >> 1].y; }
+
+void main() {
+  uint id = gl_LocalInvocationIndex, view = gl_WorkGroupID.z;
+  uvec2 pix = gl_GlobalInvocationID.xy;
+  vec2 l = vec2(gl_LocalInvocationID.xy), origin = vec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy);
+  uvec2 range = p.ranges.v[(view * p.tiles_y + gl_WorkGroupID.y) * p.tiles_x + gl_WorkGroupID.x];
+  uint n = range.y - range.x;
+  if (n == 0u) return;
+  AF32 grads = AF32(p.grads), grads_abs = AF32(p.grads_abs);
+  bool live = pix.x < p.width && pix.y < p.height;
+  vec3 dlp = vec3(0), rest = vec3(0);
+  if (live) {
+    uint at = (view * p.height + pix.y) * p.width + pix.x;
+    uvec2 g = p.pixel_grad.v[at];
+    dlp = vec3(unpackHalf2x16(g.x), unpackHalf2x16(g.y).x) * p.inv_grad_scale;
+    rest = p.total.v[at];  // colour not yet blended, background included
+  }
+  s_dlp[id] = dlp;
+  if (id < BATCH) s_hit[id] = 0u;
+  float T = 1.0;
+  uint batches = 0u;
+  for (uint first = 0u; first < n; first += ROUND) {
+    if (first + id < n) {
+      uint splat = p.pair_splat.v[range.x + first + id];
+      fetchSplat(id, splat, origin);
+      s_splat[id] = splat;
+      vec4 q = negatedConicOpacity(p.geometry.v[splat]);
+      s_conic[id] = -vec3(q.xy, max(q.z, s_factor[id].y * s_factor[id].y));
+    }
+    uint m = min(ROUND, n - first);
+    for (uint b = 0u; b < m; b += BATCH, ++batches) {
+      uint turn = batches & 1u, size = min(BATCH, m - b);
+      if (id == 0u) s_live[turn] = 0u;
+      barrier();
+      for (uint k = 0u; k < size; ++k) {
+        uint j = b + k;
+        vec2 term = vec2(0);
+        live = live && !stopsAt(j, T);
+        float power = live ? splatPower(j, l) : -1.0e30;
+        if (power >= MIN_ALPHA_LOG2) {
+          float weight = T * exp2(power);
+          if (STATS != 0u && T > p.transmittance_gate) atomicOr(s_hit[k], 1u);
+          vec3 c = s_rgb[j];
+          rest -= weight * c;
+          T -= weight;
+          term = vec2(weight * dot(dlp, c - rest / T), weight);
+        }
+        s_term[k * 128u + id] = term;
+      }
+      if (live) s_live[turn] = 1u;
+      barrier();
+
+      uint k = id >> 3, j = b + k;
+      float sums[TERMS];
+      for (uint t = 0u; t < TERMS; ++t) sums[t] = 0.0;
+      if (k < size) {
+        vec3 q = s_conic[j];
+        vec2 d = s_offset[j] - vec2(0, id & 7u);
+        for (uint x = 0u; x < 16u; ++x, d.x -= 1.0) {
+          uint px = (id & 7u) * 16u + x;
+          vec2 term = s_term[k * 128u + px];
+          vec2 slope = vec2(q.x * d.x + q.y * d.y, q.y * d.x + q.z * d.y);
+          vec3 square = vec3(d.x * d.x, d.x * d.y, d.y * d.y);
+          vec3 color = term.y * s_dlp[px];
+          sums[0] += term.x * slope.x;
+          sums[1] += term.x * slope.y;
+          sums[2] += term.x * square.x;
+          sums[3] += term.x * square.y;
+          sums[4] += term.x * square.z;
+          sums[5] += color.x;
+          sums[6] += color.y;
+          sums[7] += color.z;
+          sums[8] += term.x;
+          sums[9] += abs(term.x * slope.x);
+          sums[10] += abs(term.x * slope.y);
+        }
+      }
+      barrier();
+      // Row sums go to s_term, one 6-vector of pairs per invocation.
+      for (uint t = 0u; t < TERMS; t += 2u)
+        s_term[id * 6u + (t >> 1)] = vec2(sums[t], t + 1u < TERMS ? sums[t + 1u] : 0.0);
+      barrier();
+      const uint used = ABS_GRAD != 0u ? TERMS : 9u;
+      for (uint e = id; e < size * used; e += 128u) {
+        uint slot = e / used, t = e % used, splat = s_splat[b + slot];
+        float sum = 0.0;
+        for (uint row = 0u; row < 8u; ++row) sum += rowTerm((slot * 8u + row) * 12u + t);
+        if (t < 2u || t > 8u) sum *= 2.0 * LN2;
+        else if (t < 5u) sum *= -0.5;
+        else if (t == 8u) sum *= exp2(-s_factor[b + slot].w);
+        if (sum != 0.0) {
+          if (t < 9u) {
+            ATOMIC_ADD_F(grads.v[splat * 10u + t], sum);
+          } else {
+            ATOMIC_ADD_F(grads_abs.v[splat * 2u + t - 9u], sum);
+          }
+        }
+      }
+      if (STATS != 0u && id < size && s_hit[id] != 0u) {
+        p.cov2d.v[s_splat[b + id] * 5u + 4u] = 1.0;
+        s_hit[id] = 0u;
+      }
+      bool any_live = s_live[turn] != 0u;
+      barrier();
+      if (!any_live) return;
+    }
+  }
+}

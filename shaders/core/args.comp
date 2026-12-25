@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// out = {ceil(n / div), 1, 1} and, if mul != 0, a fourth word ceil(n / div) * mul.
+layout(local_size_x = 1) in;
+layout(buffer_reference, scalar) readonly buffer Params { U32 count, dst; uint max_count, div, mul; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint n = min(p.count.v[0], p.max_count), g = n / p.div + uint(n % p.div != 0u);
+  p.dst.v[0] = g;
+  p.dst.v[1] = 1u;
+  p.dst.v[2] = 1u;
+  if (p.mul != 0u) p.dst.v[3] = g * p.mul;
+}

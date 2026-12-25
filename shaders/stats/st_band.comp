@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "stats/st_common.glsl"
+// Band response |current - next| at full size, bilinearly sampled at the band size. `next` may be a smaller image that
+// is upsampled first.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(constant_id = 0) const uint UPSAMPLED = 0;
+layout(buffer_reference, scalar) readonly buffer Params {
+  V3F current, next; F32 dst; ivec2 in_size, next_size, out_size;
+};
+layout(push_constant) uniform PC { Params p; };
+vec3 fetchNext(int x, int y) { return p.next.v[y * p.next_size.x + x]; }
+float response(int x, int y) {
+  vec3 n;
+  if (UPSAMPLED != 0) {
+    Taps t = bilinearTaps(vec2(p.next_size) / vec2(p.in_size), ivec2(x, y), p.next_size);
+    n = BILINEAR(fetchNext, t);
+  } else {
+    n = p.next.v[y * p.in_size.x + x];
+  }
+  return length(p.current.v[y * p.in_size.x + x] - n);
+}
+void main() {
+  ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(q, p.out_size))) return;
+  Taps t = bilinearTaps(vec2(p.in_size) / vec2(p.out_size), q, p.in_size);
+  p.dst.v[q.y * p.out_size.x + q.x] = BILINEAR(response, t);
+}

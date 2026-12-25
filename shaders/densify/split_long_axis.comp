@@ -1,0 +1,38 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params {
+  V3F xyz, scaling, dc; V4F rotation; F32 opacity;
+  U32 parents; I32 probe_slot; U32 probe_count, probe_lossgrad;
+  uint n, count, probes, first_slot; float log_long, log_other, opacity_scale, offset;
+};
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint j = gl_GlobalInvocationID.x;
+  if (j >= p.count) return;
+  uint src = p.parents.v[j], dst = p.n + j;
+  vec3 raw = p.scaling.v[src];
+  int axis = 0;
+  if (raw.y > raw.x) axis = 1;
+  if (raw.z > raw[axis]) axis = 2;
+  vec3 unit = vec3(0.0);
+  unit[axis] = 1.0;
+  vec4 q = p.rotation.v[src];
+  vec3 shift = rotate(q, unit) * (exp(raw[axis]) * p.offset);
+  vec3 xyz = p.xyz.v[src], scaling = raw + mix(vec3(p.log_other), vec3(p.log_long), unit);
+  float opacity = childOpacityLogit(p.opacity.v[src], p.opacity_scale);
+  p.xyz.v[src] = xyz + shift;
+  p.xyz.v[dst] = xyz - shift;
+  p.scaling.v[src] = scaling;
+  p.scaling.v[dst] = scaling;
+  p.opacity.v[src] = opacity;
+  p.opacity.v[dst] = opacity;
+  p.rotation.v[dst] = q;
+  p.dc.v[dst] = p.dc.v[src];
+  if (p.probes != 0) {
+    uint slot = uint(p.probe_slot.v[src]) * PROBE_CELLS;
+    for (uint c = 0; c < PROBE_CELLS; ++c) { p.probe_count.v[slot + c] = 0; p.probe_lossgrad.v[slot + c] = 0; }
+    p.probe_slot.v[dst] = int(p.first_slot + j);
+  }
+}

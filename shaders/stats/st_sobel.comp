@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// Sobel products (xx, xy, yy) summed over channels; samples outside the image count as zero.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(buffer_reference, scalar) readonly buffer Params { V3F src, dst; int width, height; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+  if (q.x >= p.width || q.y >= p.height) return;
+  vec3 ix = vec3(0.0), iy = vec3(0.0);
+  for (int dy = -1; dy <= 1; ++dy)
+    for (int dx = -1; dx <= 1; ++dx) {
+      ivec2 r = q + ivec2(dx, dy);
+      if (r.x < 0 || r.y < 0 || r.x >= p.width || r.y >= p.height) continue;
+      vec3 v = p.src.v[r.y * p.width + r.x];
+      ix += float(dx) * (dy == 0 ? 2.0 : 1.0) * v;
+      iy += float(dy) * (dx == 0 ? 2.0 : 1.0) * v;
+    }
+  p.dst.v[q.y * p.width + q.x] = vec3(dot(ix, ix), dot(ix, iy), dot(iy, iy));
+}

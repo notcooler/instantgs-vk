@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "stats/st_common.glsl"
+// Blends the levels, weighted by cubed band responses, into sqrt(lambda_max) per pixel (half). One invocation writes
+// two pixels of a row-major map, i.e. one word.
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params {
+  U32 image; V3F smoothed; U32 dst;
+  V3F tensor[4]; F32 band[3];
+  ivec2 tensor_size[4], band_size[3];
+  float inv_wavelength_sq[4];
+  ivec2 size;
+};
+layout(push_constant) uniform PC { Params p; };
+int level;
+vec3 fetchTensor(int x, int y) { return p.tensor[level].v[y * p.tensor_size[level].x + x]; }
+float fetchBand(int x, int y) { return p.band[level - 1].v[y * p.band_size[level - 1].x + x]; }
+
+float frequencyAt(int i) {
+  ivec2 q = ivec2(i % p.size.x, i / p.size.x);
+  vec4 sum = vec4(0.0);
+  for (level = 0; level < 4; ++level) {
+    Taps t = bilinearTaps(vec2(p.tensor_size[level]) / vec2(p.size), q, p.tensor_size[level]);
+    vec3 s = BILINEAR(fetchTensor, t);
+    float band;
+    if (level == 0) {
+      band = length(unpackRgb(p.image.v[i]) - p.smoothed.v[i]);
+    } else {
+      Taps b = bilinearTaps(vec2(p.band_size[level - 1]) / vec2(p.size), q, p.band_size[level - 1]);
+      band = BILINEAR(fetchBand, b);
+    }
+    float weight = band * band * band;
+    sum += vec4(s * (weight * p.inv_wavelength_sq[level] / (s.x + s.z + 1e-6)), weight);
+  }
+  vec3 s = sum.xyz / (sum.w + 1e-6);
+  float half_trace = (s.x + s.z) * 0.5;
+  float det = s.x * s.z - s.y * s.y;
+  return sqrt(half_trace + sqrt(max(half_trace * half_trace - det, 0.0)));
+}
+void main() {
+  int i = int(gl_GlobalInvocationID.x) * 2, n = p.size.x * p.size.y;
+  if (i >= n) return;
+  float a = frequencyAt(i);
+  float b = i + 1 < n ? frequencyAt(i + 1) : 0.0;
+  p.dst.v[i / 2] = packHalf2x16(vec2(a, b));
+}

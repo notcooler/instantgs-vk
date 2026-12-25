@@ -1,0 +1,20 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// MODE 0: residual *= weight. MODE 1: parameter += weight * residual (turns the parameters into their EMA).
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const uint MODE = 0;
+layout(buffer_reference, scalar) readonly buffer Params {
+  GateRef gate;                  // null in MODE 1; even an untaken branch may be executed speculatively
+  F32 param; F32 residual; uint elements; float weight;
+};
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  if (MODE == 0u && p.gate.overflow != 0u) return;
+  const uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * gl_WorkGroupSize.x +
+                 gl_LocalInvocationID.x;
+  if (i >= p.elements) return;
+  if (MODE == 0u) p.residual.v[i] *= p.weight;
+  else p.param.v[i] += p.weight * p.residual.v[i];
+}

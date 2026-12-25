@@ -1,0 +1,74 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+#include "stats/freq_types.glsl"
+#include "stats/freq_common.glsl"
+layout(local_size_x = 256) in;
+
+uint pcgHash(uint v) {
+  uint state = v * 747796405u + 2891336453u;
+  uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+  return (word >> 22u) ^ word;
+}
+float hashUniform(uint h) { return float(h >> 8) * 5.9604644775390625e-8; }
+vec2 hashNormal2(uint s0, uint s1, uint idx) {
+  float u1 = 1.0 - hashUniform(pcgHash(idx ^ s0));
+  float a = 6.2831853071795864 * hashUniform(pcgHash(idx ^ s1));
+  float r = sqrt(max(-2.0 * log(u1), 0.0));
+  return vec2(r * cos(a), r * sin(a));
+}
+
+void main() {
+  uint idx = gl_GlobalInvocationID.x;
+  if (idx >= p.n || p.gate.overflow != 0u) return;
+  uint active_bits = 0u;
+  FreqStats stats;
+  mat3 Rl;
+  vec3 scale;
+  float opacity = 1.0 / (1.0 + exp(-p.opacity.v[idx]));
+  if (!(opacity > p.opacity_threshold)) return;
+  for (uint c = 0u; c < p.views; ++c) {
+    uint splat = c * p.n + idx;
+    if (((p.visible.v[splat >> 5] >> (splat & 31u)) & 1u) == 0u) continue;
+    uint at = splat * 5u;
+    if (p.cov2d_depth.v[at + 4u] == 0.0) continue;
+    vec2 g = p.grads.v[splat].mean;
+    if (!(dot(g, g) > p.grad_threshold2)) continue;
+    if (active_bits == 0u) {
+      Rl = rotationMatrix(p.rotation.v[idx]);
+      scale = exp(vec3(p.scaling.v[idx * 3u], p.scaling.v[idx * 3u + 1u], p.scaling.v[idx * 3u + 2u]));
+      stats = p.freq_stats.v[idx];
+    }
+    active_bits |= 1u << c;
+
+    float xx = p.cov2d_depth.v[at], xy = p.cov2d_depth.v[at + 1u], yy = p.cov2d_depth.v[at + 2u];
+    float depth = p.cov2d_depth.v[at + 3u];
+    vec2 mean = p.means.v[splat].xy;
+    FreqView v = p.view[c];
+    vec2 eps = hashNormal2(v.seed0, v.seed1, idx);
+    float l11 = sqrt(max(xx, 1e-6));
+    float l21 = xy / l11;
+    float l22 = sqrt(max(yy - l21 * l21, 1e-6));
+    float inv_wavelength = sampleFrequency(v, vec2(l11 * eps.x + mean.x, mean.y + (l21 * eps.x + l22 * eps.y)));
+    Jacobian J = projectionJacobian(v, vec2((mean.x - v.cx) * v.inv_fx, (mean.y - v.cy) * v.inv_fy), 1.0 / depth);
+    vec3 a2 = projectedAxisLengthsSq(localToView(v, Rl), scale, J);
+
+    stats.accum_view_count = uint16_t(uint(stats.accum_view_count) + 1u);
+    for (int j = 0; j < 3; ++j) {
+      float eta = sqrt(a2[j]) * inv_wavelength;
+      int k = int(min(ceil(sqrt(max(eta, 1.0))), float(SPLIT_K_MAX)));
+      stats.split_k[j] = uint16_t(max(int(stats.split_k[j]), k));
+    }
+    float eta_max = sqrt(max(a2.x, max(a2.y, a2.z))) * inv_wavelength;
+    if (eta_max > p.eta_high) stats.eta_high_count = uint16_t(uint(stats.eta_high_count) + 1u);
+    else if (eta_max <= p.eta_low) stats.eta_low_count = uint16_t(uint(stats.eta_low_count) + 1u);
+  }
+  if (active_bits == 0u) return;
+  p.freq_stats.v[idx] = stats;
+  if (p.probes != 0u && p.probe_slot.v[idx] >= 0) {
+    uint at = atomicAdd(p.list.v[0], 1u);
+    p.list.v[4u + 2u * at] = idx;
+    p.list.v[5u + 2u * at] = active_bits;
+  }
+}

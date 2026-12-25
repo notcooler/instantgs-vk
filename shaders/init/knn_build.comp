@@ -1,0 +1,22 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "init/knn.glsl"
+layout(local_size_x = 64) in;
+void main() {
+  uint node = gl_GlobalInvocationID.x;
+  if (node >= p.count[p.level]) return;
+  Box b = Box(vec3(3.402823466e38), vec3(-3.402823466e38));
+  uint items = p.level == 0 ? p.n : p.count[p.level - 1];
+  for (uint i = node * FAN; i < min(node * FAN + FAN, items); ++i) {
+    if (p.level == 0) {
+      vec3 x = p.sorted.v[i].xyz;
+      b.lo = min(b.lo, x);
+      b.hi = max(b.hi, x);
+    } else {
+      Box c = p.boxes.v[p.offset[p.level - 1] + i];
+      b.lo = min(b.lo, c.lo);
+      b.hi = max(b.hi, c.hi);
+    }
+  }
+  p.boxes.v[p.offset[p.level] + node] = b;
+}

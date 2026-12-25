@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Front-to-back blending, one workgroup per tile. Dispatch: (tiles_x, tiles_y, views).
+#include "common/gaussian.glsl"
+#include "raster/params.glsl"
+#include "raster/tile_blend.glsl"
+shared uint s_live[2];  // alternates between rounds: any pixel still blending
+void main() {
+  uint id = gl_LocalInvocationIndex, view = gl_WorkGroupID.z;
+  uvec2 pix = gl_GlobalInvocationID.xy;
+  vec2 l = vec2(gl_LocalInvocationID.xy), origin = vec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy);
+  uvec2 range = p.ranges.v[(view * p.tiles_y + gl_WorkGroupID.y) * p.tiles_x + gl_WorkGroupID.x];
+  uint n = range.y - range.x;
+  bool inside = pix.x < p.width && pix.y < p.height, live = inside;
+  float T = 1.0;
+  vec3 rgb = vec3(0);
+  for (uint first = 0u, r = 0u; first < n; first += ROUND, ++r) {
+    if (id == 0u) s_live[r & 1u] = 0u;
+    if (first + id < n) fetchSplat(id, p.pair_splat.v[range.x + first + id], origin);
+    barrier();
+    uint m = min(ROUND, n - first);
+    for (uint j = 0u; j < m && live; ++j) {
+      if (stopsAt(j, T)) { live = false; break; }
+      float power = splatPower(j, l);
+      if (power < MIN_ALPHA_LOG2) continue;
+      float weight = T * exp2(power);
+      rgb += weight * s_rgb[j];
+      T -= weight;
+    }
+    if (live) s_live[r & 1u] = 1u;
+    barrier();
+    if (s_live[r & 1u] == 0u) break;
+  }
+  if (!inside) return;
+  rgb += T * p.background;
+  uint at = (view * p.height + pix.y) * p.width + pix.x;
+  p.color.v[at] = uvec2(packHalf2x16(rgb.rg), packHalf2x16(vec2(rgb.b, 0)));
+  if (p.training != 0u) p.total.v[at] = rgb;
+}

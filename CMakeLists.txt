@@ -35,6 +35,13 @@ foreach(src ${SHADERS})
     add_spv(${src} ${name}@cas -DNO_FLOAT_ATOMICS)
   endif()
 endforeach()
+if(INSTANTGS_VIEWER)  # the viewer's fonts travel through the same table
+  foreach(font Inter-Regular Inter-SemiBold)
+    set(font_file ${CMAKE_SOURCE_DIR}/third_party/inter/${font}.ttf)
+    file(APPEND ${SPV_MANIFEST}.tmp "fonts/${font}.ttf ${font_file}\n")
+    list(APPEND SPV_FILES ${font_file})
+  endforeach()
+endif()
 configure_file(${SPV_MANIFEST}.tmp ${SPV_MANIFEST} COPYONLY)
 add_executable(embed tools/embed.cpp)
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/embedded.cpp

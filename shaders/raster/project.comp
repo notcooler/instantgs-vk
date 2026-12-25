@@ -1,0 +1,77 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Projects every Gaussian into every view, counts the tiles it touches and evaluates its colour (upstream
+// preprocessCUDA). Dispatch: (count / 256, views).
+#include "common/gaussian.glsl"
+#include "raster/params.glsl"
+#include "raster/tile_walk.glsl"
+layout(local_size_x = 256) in;
+
+void main() {
+  uint i = gl_GlobalInvocationID.x, view = gl_WorkGroupID.y;
+  if (i >= p.count) return;
+  uint splat = view * p.count + i;
+  p.tile_count.v[splat] = 0u;
+  GpuCamera cam = p.cams.v[view];
+  vec3 pos = p.xyz.v[i];
+  vec3 pv = (cam.view * vec4(pos, 1.0)).xyz;
+  if (!(pv.z > NEAR_PLANE)) return;
+
+  float inv_z = 1.0 / pv.z;
+  Intrinsics k = intrinsicsOf(cam);
+  vec2 size = vec2(cam.width, cam.height);
+  vec2 mean = k.focal * pv.xy * inv_z + 0.5 * (size - 1.0);
+  vec3 scale = activateScale(p.scaling.v[i]);
+  mat3 R = quatToRotation(activateRotation(p.rotation.v[i]));
+  vec3 cov = covEntries(projectCov(clampedMean(pv, inv_z, k), inv_z, k, scale, R, cam.view));
+  float det_raw = max(1.0e-6, cov.x * cov.z - cov.y * cov.y);
+  cov.xz += FILTER_VARIANCE;
+  float det = cov.x * cov.z - cov.y * cov.y;
+  if (det == 0.0) return;
+  float inv_det = 1.0 / det;
+  vec3 conic = CONIC_LOG2_SCALE * vec3(cov.z, -cov.y, cov.x) * inv_det;
+  float opacity = sigmoid(p.opacity.v[i]) * sqrt(det_raw * inv_det);
+  SplatGeometry s = SplatGeometry(mean, packHalf2x16(conic.xy), packHalf2x16(vec2(conic.z, opacity)));
+
+  vec4 q = negatedConicOpacity(s);
+  TileWalk g = prepareTileWalk(mean, q, ivec2(p.tiles_x, p.tiles_y), p.box_mult, size - 1.0);
+  if (!g.valid) return;
+  uint tiles = 0u;
+  for (int u = g.cut_lo.x; u < g.cut_hi.x; ++u) {
+    ivec2 r = sliceTiles(g, q, mean, u, ivec2(g.cut_lo.y, g.cut_hi.y));
+    tiles += uint(max(0, r.y - r.x));
+  }
+  if (tiles == 0u) {  // visible for the optimizer if the uncut footprint touches the grid
+    bool touched = false;
+    for (int u = g.rect_lo.x; u < g.rect_hi.x && !touched; ++u) {
+      ivec2 r = sliceTiles(g, q, mean, u, ivec2(g.rect_lo.y, g.rect_hi.y));
+      touched = r.y > r.x;
+    }
+    if (!touched) return;
+  }
+  p.geometry.v[splat] = s;
+  if (p.training != 0u) {
+    atomicOr(p.visible.v[splat >> 5], 1u << (splat & 31u));
+    p.clamped.v[splat] = uint8_t(0);
+  }
+  if (p.stats != 0u) {
+    uint c = splat * 5u;
+    p.cov2d.v[c] = cov.x;
+    p.cov2d.v[c + 1u] = cov.y;
+    p.cov2d.v[c + 2u] = cov.z;
+    p.cov2d.v[c + 3u] = pv.z;
+    p.cov2d.v[c + 4u] = 0.0;
+  }
+  if (tiles == 0u) return;
+
+  uint clamp_bits;
+  vec3 rgb = shColor(p.dc.v[i], p.sh_rest, i, p.degree, pos, cam.campos, clamp_bits);
+  if (p.training != 0u) p.clamped.v[splat] = uint8_t(clamp_bits);
+  p.appearance.v[splat] = uvec2(packHalf2x16(rgb.rg), packHalf2x16(vec2(rgb.b, log2(min(q.w, MAX_ALPHA)))));
+  p.tile_count.v[splat] = tiles;
+  // Upstream's depth code: depth / (depth + extent) in the key bits left over by the tile ID.
+  float levels = float(1u << p.depth_bits);
+  p.depth_key.v[splat] = min(uint(floor(pv.z / (pv.z + p.extent) * levels)), (1u << p.depth_bits) - 1u);
+}

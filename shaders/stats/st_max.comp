@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// Maximum trace; non-negative floats order like their bits.
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params { V3F tensor; U32 result; uint n; };
+layout(push_constant) uniform PC { Params p; };
+shared uint group_max;
+void main() {
+  if (gl_LocalInvocationIndex == 0) group_max = 0u;
+  barrier();
+  uint base = gl_GlobalInvocationID.x * 4u;
+  float m = 0.0;
+  for (uint i = base; i < min(base + 4u, p.n); ++i) {
+    vec3 t = p.tensor.v[i];
+    m = max(m, t.x + t.z);
+  }
+  atomicMax(group_max, floatBitsToUint(m));
+  barrier();
+  if (gl_LocalInvocationIndex == 0) atomicMax(p.result.v[0], group_max);
+}

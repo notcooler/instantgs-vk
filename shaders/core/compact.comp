@@ -1,0 +1,11 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params { U32 flags, index, dst, count; uint max_count, pred; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint n = min(p.count.v[0], p.max_count), first = gl_GlobalInvocationID.x * 4u;
+  for (uint i = first; i < min(first + 4u, n); ++i)
+    if ((p.flags.v[i] != 0u) == (p.pred == 1u)) p.dst.v[p.index.v[i]] = i;
+}

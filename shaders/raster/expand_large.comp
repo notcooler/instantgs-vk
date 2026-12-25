@@ -1,0 +1,40 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Expands one large splat per workgroup, one slice per invocation and round.
+#include "raster/params.glsl"
+#include "raster/tile_walk.glsl"
+layout(local_size_x = 128) in;
+shared uint first[128];
+void main() {
+  uint id = gl_LocalInvocationIndex, item = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+  if (item >= p.counters.v[C_LARGE]) return;
+  uint i = p.large.v[item], splat = p.order.v[i], left = p.tile_count.v[splat], at = p.offsets.v[i];
+  SplatGeometry s = p.geometry.v[splat];
+  vec4 q = negatedConicOpacity(s);
+  TileWalk g = prepareTileWalk(s.mean, q, ivec2(p.tiles_x, p.tiles_y), p.box_mult, vec2(p.width, p.height) - 1.0);
+  uint tile_base = splat / p.count * (p.tiles_x * p.tiles_y);
+  int slices = g.valid ? g.cut_hi.x - g.cut_lo.x : 0;
+  for (int begin = 0; begin < slices; begin += 128) {
+    int u = g.cut_lo.x + begin + int(id);
+    ivec2 r = begin + int(id) < slices ? sliceTiles(g, q, s.mean, u, ivec2(g.cut_lo.y, g.cut_hi.y)) : ivec2(0);
+    uint tiles = uint(max(0, r.y - r.x));
+    barrier();
+    first[id] = tiles;
+    for (uint w = 1u; w < 128u; w <<= 1) {
+      barrier();
+      if ((id & w) != 0u) first[id] += first[(id & ~(w - 1u)) - 1u];
+    }
+    barrier();
+    uint before = first[id] - tiles, total = first[127];
+    for (uint k = 0u; k < tiles && before + k < left; ++k) {
+      p.pair_tile.v[at + before + k] = tile_base + tileIndex(g, u, r.x + int(k), int(p.tiles_x));
+      p.pair_splat.v[at + before + k] = splat;
+    }
+    total = min(total, left);
+    at += total;
+    left -= total;
+  }
+  for (uint k = id; k < left; k += 128u) p.pair_tile.v[at + k] = p.views * p.tiles_x * p.tiles_y;
+}

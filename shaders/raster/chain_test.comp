@@ -1,0 +1,31 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Used by tests/test_raster.cpp only: ProjGrad -> position, log scale and quaternion gradients of each Gaussian.
+#include "common/gaussian.glsl"
+#define NO_PUSH_CONSTANT
+#include "raster/params.glsl"
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar) buffer TestParams { Params q; ProjGradRef grads; F32 dst; };
+layout(push_constant) uniform PC2 { TestParams t; };
+void main() {
+  Params q = t.q;
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= q.count) return;
+  vec4 raw = q.rotation.v[i];
+  vec3 scale = activateScale(q.scaling.v[i]), pos = q.xyz.v[i], gx = vec3(0);
+  mat3 R = quatToRotation(activateRotation(raw)), sr = mat3(0);
+  for (uint v = 0u; v < q.views; ++v) {
+    uint s = v * q.count + i;
+    if (!splatVisible(q.visible, s)) continue;
+    ProjGrad g = t.grads.v[s];
+    gx += projectionBackward(g, pos, scale, R, q.cams.v[v], sr);
+    gx += shPositionGrad(q.sh_rest, i, q.degree, pos, q.cams.v[v].campos, maskClamped(g.color, uint(q.clamped.v[s])));
+  }
+  vec3 gs;
+  vec4 gr;
+  scaleRotationGrad(scale, raw, R, sr, gs, gr);
+  float o[10] = float[](gx.x, gx.y, gx.z, gs.x, gs.y, gs.z, gr.x, gr.y, gr.z, gr.w);
+  for (uint k = 0u; k < 10u; ++k) t.dst.v[i * 10u + k] = o[k];
+}

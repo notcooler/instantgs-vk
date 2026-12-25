@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "core/scan.glsl"
+shared uint s[256];
+void main() {
+  uint n = itemCount(), id = gl_LocalInvocationIndex, first = gl_WorkGroupID.x * BLOCK + id * PER, sum = 0u;
+  for (uint k = 0u; k < PER; ++k) if (first + k < n) sum += item(first + k);
+  s[id] = sum;
+  for (uint w = 128u; w > 0u; w >>= 1) {
+    barrier();
+    if (id < w) s[id] += s[id + w];
+  }
+  if (id == 0u) p.dst.v[gl_WorkGroupID.x] = s[0];
+}

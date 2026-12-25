@@ -1,0 +1,19 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Latches the overflow gate. An overflowing draw is emptied so nothing writes past the pair buffers.
+#include "raster/params.glsl"
+layout(local_size_x = 1) in;
+void main() {
+  uint pairs = p.counters.v[C_PAIRS];
+  bool fits = pairs <= p.pair_cap;
+  if (!fits && p.gate.overflow == 0u) {
+    p.gate.overflow = 1u;
+    p.gate.step = p.step_index;
+  }
+  p.gate.pairs = max(p.gate.pairs, pairs);
+  p.counters.v[C_LIVE_SPLATS] = fits ? p.counters.v[C_SPLATS] : 0u;
+  p.counters.v[C_LIVE_PAIRS] = fits ? pairs : 0u;
+  p.counters.v[C_LARGE] = 0u;
+}

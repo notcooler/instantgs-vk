@@ -1,0 +1,38 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "core/radix.glsl"
+shared uint bits[256 * 8];
+shared uint next[256];
+void main() {
+  uint n = keyCount(), blocks = (n + BLOCK - 1u) / BLOCK, id = gl_LocalInvocationIndex;
+  next[id] = p.hist.v[id * blocks + gl_WorkGroupID.x];
+  for (uint w = 0u; w < 8u; ++w) bits[id * 8u + w] = 0u;
+  uint base = gl_WorkGroupID.x * BLOCK, word = id >> 5, bit = 1u << (id & 31u);
+  for (uint r = 0u; r < BATCHES; ++r, base += 256u) {
+    barrier();
+    if (base >= n) break;
+    uint i = base + id, lo = 0u, hi = 0u, d = 0u;
+    bool live = i < n;
+    if (live) {
+      lo = p.keys.v[i * p.words];
+      if (p.words == 2u) hi = p.keys.v[i * 2u + 1u];
+      d = digitOf(lo, hi);
+      atomicOr(bits[d * 8u + word], bit);
+    }
+    barrier();
+    uint at = 0u;
+    if (live) {
+      at = next[d] + bitCount(bits[d * 8u + word] & (bit - 1u));
+      for (uint w = 0u; w < word; ++w) at += bitCount(bits[d * 8u + w]);
+      p.keys_out.v[at * p.words] = lo;
+      if (p.words == 2u) p.keys_out.v[at * 2u + 1u] = hi;
+      if (p.has_vals != 0u) p.vals_out.v[at] = p.vals.v[i];
+    }
+    barrier();
+    if (live) {
+      atomicAdd(next[d], 1u);
+      atomicAnd(bits[d * 8u + word], ~bit);
+    }
+  }
+}

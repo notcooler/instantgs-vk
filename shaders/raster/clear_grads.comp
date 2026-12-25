@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Zeroes the gradient records of visible splats.
+#include "raster/params.glsl"
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const uint ABS_GRAD = 0u;
+void main() {
+  uint i = gl_GlobalInvocationID.x, splat = gl_WorkGroupID.y * p.count + i;
+  if (i >= p.count || !splatVisible(p.visible, splat)) return;
+  for (uint k = 0u; k < 10u; ++k) p.grads.v[splat * 10u + k] = 0.0;
+  if (ABS_GRAD != 0u) p.grads_abs.v[splat * 2u] = p.grads_abs.v[splat * 2u + 1u] = 0.0;
+}

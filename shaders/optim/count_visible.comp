@@ -1,0 +1,15 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+#include "optim/frame_access.glsl"
+// Visible Gaussians of each view, for the opacity entropy mean. counts were zeroed before.
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar) buffer Params { U32 visible; U32 counts; uint count; uint views; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  const uint words = (p.count + 31u) / 32u, i = gl_GlobalInvocationID.x;
+  if (i >= words * p.views) return;
+  const uint view = i / words, n = uint(bitCount(visibleWord(p.visible, view, p.count, i % words)));
+  if (n != 0u) atomicAdd(p.counts.v[view], n);
+}

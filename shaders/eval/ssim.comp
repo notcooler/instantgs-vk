@@ -1,0 +1,71 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+// Mean SSIM (11x11 Gaussian, sigma 1.5, zero-padded) and squared error of two RGBA8 images. Each workgroup handles a
+// 16x16 tile and writes one partial sum of each.
+const int TILE = 16, R = 5, SPAN = TILE + 2 * R;
+layout(local_size_x = TILE, local_size_y = TILE) in;
+layout(buffer_reference, scalar) readonly buffer Params {
+  U32 a, b, partials;            // partials: per tile (float ssim sum over channels, uint squared byte error)
+  int width, height; float w[11];
+};
+layout(push_constant) uniform PC { Params p; };
+shared vec4 rows[SPAN * TILE];   // horizontally blurred a, b, aa, bb
+shared float rows_ab[SPAN * TILE];
+shared float sums[TILE];
+shared uint squared;
+
+void main() {
+  ivec2 l = ivec2(gl_LocalInvocationID.xy), origin = ivec2(gl_WorkGroupID.xy) * TILE;
+  int tid = int(gl_LocalInvocationIndex);
+  ivec2 q = origin + l;
+  bool inside = q.x < p.width && q.y < p.height;
+  if (tid == 0) squared = 0u;
+  float ssim = 0.0;
+  for (int ch = 0; ch < 3; ++ch) {
+    barrier();
+    for (int i = tid; i < SPAN * TILE; i += TILE * TILE) {
+      int y = origin.y + i / TILE - R, x = origin.x + i % TILE;
+      vec4 s = vec4(0.0);
+      float ab = 0.0;
+      if (y >= 0 && y < p.height && x < p.width)
+        for (int k = -R; k <= R; ++k) {
+          int xx = x + k;
+          if (xx < 0 || xx >= p.width) continue;
+          float u = float((p.a.v[y * p.width + xx] >> (8 * ch)) & 255u) / 255.0;
+          float v = float((p.b.v[y * p.width + xx] >> (8 * ch)) & 255u) / 255.0;
+          s += p.w[k + R] * vec4(u, v, u * u, v * v);
+          ab += p.w[k + R] * u * v;
+        }
+      rows[i] = s;
+      rows_ab[i] = ab;
+    }
+    barrier();
+    if (inside) {
+      vec4 m = vec4(0.0);
+      float ab = 0.0;
+      for (int k = 0; k <= 2 * R; ++k) {
+        m += p.w[k] * rows[(l.y + k) * TILE + l.x];
+        ab += p.w[k] * rows_ab[(l.y + k) * TILE + l.x];
+      }
+      const float C1 = 0.0001, C2 = 0.0009;
+      float m12 = m.x * m.y, m11 = m.x * m.x, m22 = m.y * m.y;
+      ssim += (2.0 * m12 + C1) * (2.0 * (ab - m12) + C2) / ((m11 + m22 + C1) * ((m.z - m11) + (m.w - m22) + C2));
+      int d = int((p.a.v[q.y * p.width + q.x] >> (8 * ch)) & 255u) - int((p.b.v[q.y * p.width + q.x] >> (8 * ch)) & 255u);
+      atomicAdd(squared, uint(d * d));
+    }
+  }
+  // Sum the tile: 16 columns of 16 rows, one shared slot per row.
+  barrier();
+  for (int row = 0; row < TILE; ++row) {
+    if (l.y == row) sums[l.x] = row == 0 ? ssim : sums[l.x] + ssim;
+    barrier();
+  }
+  if (tid == 0) {
+    float total = 0.0;
+    for (int i = 0; i < TILE; ++i) total += sums[i];
+    uint at = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    p.partials.v[2 * at] = floatBitsToUint(total);
+    p.partials.v[2 * at + 1] = squared;
+  }
+}

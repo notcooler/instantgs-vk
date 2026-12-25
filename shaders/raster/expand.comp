@@ -1,0 +1,31 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// Writes the (tile, splat) pairs of each covered splat in depth order; large ones are queued for expand_large.
+#include "raster/params.glsl"
+#include "raster/tile_walk.glsl"
+layout(local_size_x = 256) in;
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= p.counters.v[C_LIVE_SPLATS]) return;
+  uint splat = p.order.v[i], left = p.tile_count.v[splat], at = p.offsets.v[i];
+  if (left > LARGE_SPLAT_TILES) {
+    p.large.v[atomicAdd(p.counters.v[C_LARGE], 1u)] = i;
+    return;
+  }
+  SplatGeometry s = p.geometry.v[splat];
+  vec4 q = negatedConicOpacity(s);
+  TileWalk g = prepareTileWalk(s.mean, q, ivec2(p.tiles_x, p.tiles_y), p.box_mult, vec2(p.width, p.height) - 1.0);
+  uint tile_base = splat / p.count * (p.tiles_x * p.tiles_y);
+  if (g.valid)
+    for (int u = g.cut_lo.x; u < g.cut_hi.x; ++u) {
+      ivec2 r = sliceTiles(g, q, s.mean, u, ivec2(g.cut_lo.y, g.cut_hi.y));
+      for (int v = r.x; v < r.y && left > 0u; ++v, ++at, --left) {
+        p.pair_tile.v[at] = tile_base + tileIndex(g, u, v, int(p.tiles_x));
+        p.pair_splat.v[at] = splat;
+      }
+    }
+  for (; left > 0u; ++at, --left)  // only if this walk rounded differently from the counting one
+    p.pair_tile.v[at] = p.views * p.tiles_x * p.tiles_y;
+}

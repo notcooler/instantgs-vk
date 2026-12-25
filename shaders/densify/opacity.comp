@@ -1,0 +1,12 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params { F32 opacity; uint n, cap; float value; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= p.n) return;
+  float s = sigmoid(p.opacity.v[i]);
+  p.opacity.v[i] = logit(p.cap != 0 ? min(s, p.value) : s * p.value);
+}

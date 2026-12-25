@@ -85,4 +85,12 @@ CompiledSchedule compileSchedule(const TrainOptions& opt, double extent);
 std::vector<TrainOptions> parseTrainArgs(const std::vector<std::string>& args);
 void checkTrainOptions(const std::vector<TrainOptions>& jobs);
 std::string trainHelp();
+
+struct RenderOptions {
+  TrainOptions model;              // config.json of the model folder with command-line overrides
+  int iteration = -1;              // -1: the latest
+  bool render_train = false, skip_test = false, skip_metrics = false, fp16_image = false, quiet = false;
+};
+std::vector<RenderOptions> parseRenderArgs(const std::vector<std::string>& args);
+std::string renderHelp();
 }

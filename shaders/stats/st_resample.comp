@@ -1,0 +1,18 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "stats/st_common.glsl"
+// Bilinear downsampling of a three-channel image, optionally divided by the maximum trace.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(constant_id = 0) const uint NORMALIZE = 0;
+layout(buffer_reference, scalar) readonly buffer Params { V3F src, dst; F32 max_trace; ivec2 in_size, out_size; };
+layout(push_constant) uniform PC { Params p; };
+vec3 fetch(int x, int y) { return p.src.v[y * p.in_size.x + x]; }
+void main() {
+  ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(q, p.out_size))) return;
+  Taps t = bilinearTaps(vec2(p.in_size) / vec2(p.out_size), q, p.in_size);
+  vec3 v = BILINEAR(fetch, t);
+  if (NORMALIZE != 0) v /= p.max_trace.v[0] + 1e-6;
+  p.dst.v[q.y * p.out_size.x + q.x] = v;
+}

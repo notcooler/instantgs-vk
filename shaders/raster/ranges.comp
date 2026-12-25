@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// ranges[tile] = [begin, end) of its run in the sorted pairs (cleared to 0 before).
+#include "raster/params.glsl"
+layout(local_size_x = 256) in;
+void main() {
+  uint n = p.counters.v[C_LIVE_PAIRS], tiles = p.views * p.tiles_x * p.tiles_y, first = gl_GlobalInvocationID.x * 4u;
+  if (first >= n) return;
+  uint prev = first == 0u ? ~0u : p.pair_tile.v[first - 1u], tile = p.pair_tile.v[first];
+  for (uint i = first; i < min(first + 4u, n); ++i) {
+    uint next = i + 1u < n ? p.pair_tile.v[i + 1u] : ~0u;
+    if (tile < tiles) {
+      if (prev != tile) p.ranges.v[tile].x = i;
+      if (next != tile) p.ranges.v[tile].y = i + 1u;
+    }
+    prev = tile;
+    tile = next;
+  }
+}

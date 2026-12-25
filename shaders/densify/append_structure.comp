@@ -1,0 +1,78 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+// Items [0, clones) copy their parent; the next ones are children of the split grids.
+#include "densify/probe_grid.glsl"
+layout(buffer_reference, scalar) readonly buffer Params {
+  V3F xyz, scaling, dc; V4F rotation; F32 opacity;
+  U32 clone_ids, starts; V3U split_k; U32 keep_bits, parent /* per appended item */, has_children;
+  uint n, clones, children, probes; float scale_power, opacity_scale;
+};
+layout(push_constant) uniform PC { Params p; };
+
+uvec3 keptCell(uint bits, uvec3 k, uint r) {
+  uvec3 x = axisCells(k.x), y = axisCells(k.y), z = axisCells(k.z);
+  uint line[9], slab[3];
+  for (uint cx = 0; cx < 3; ++cx) {
+    slab[cx] = 0;
+    for (uint cy = 0; cy < 3; ++cy) {
+      uint kept = 0;
+      for (uint cz = 0; cz < 3; ++cz) if (keepBit(bits, cx, cy, cz)) kept += z[cz];
+      line[3 * cx + cy] = kept;
+      slab[cx] += kept * y[cy];
+    }
+  }
+  uvec3 at = uvec3(0);
+  uint cx = 0, cy = 0, cz = 0;
+  while (cx < 2 && r >= x[cx] * slab[cx]) { r -= x[cx] * slab[cx]; at.x += x[cx]; ++cx; }
+  at.x += r / slab[cx];
+  r %= slab[cx];
+  while (cy < 2 && r >= y[cy] * line[3 * cx + cy]) { r -= y[cy] * line[3 * cx + cy]; at.y += y[cy]; ++cy; }
+  at.y += r / line[3 * cx + cy];
+  r %= line[3 * cx + cy];
+  for (; cz < 3; ++cz) {
+    uint width = keepBit(bits, cx, cy, cz) ? z[cz] : 0;
+    if (r < width) break;
+    r -= width;
+    at.z += z[cz];
+  }
+  at.z += r;
+  return at;
+}
+
+void main() {
+  uint item = gl_GlobalInvocationID.x;
+  if (item >= p.clones + p.children) return;
+  uint dst = p.n + item;
+  if (item < p.clones) {
+    uint src = p.clone_ids.v[item];
+    p.parent.v[item] = src;
+    p.xyz.v[dst] = p.xyz.v[src];
+    p.scaling.v[dst] = p.scaling.v[src];
+    p.dc.v[dst] = p.dc.v[src];
+    p.rotation.v[dst] = p.rotation.v[src];
+    p.opacity.v[dst] = p.opacity.v[src];
+    return;
+  }
+  uint j = item - p.clones;
+  uint lo = 0, hi = p.n - 1;  // the last start <= j; Gaussians without children share the start that follows them
+  while (lo < hi) {
+    uint mid = (lo + hi + 1) >> 1;
+    if (p.starts.v[mid] <= j) lo = mid; else hi = mid - 1;
+  }
+  uint src = lo, r = j - p.starts.v[lo];
+  uvec3 k = p.split_k.v[src];
+  uvec3 cell = p.probes != 0 ? keptCell(p.keep_bits.v[src], k, r)
+                             : uvec3(r / (k.y * k.z), (r / k.z) % k.y, r % k.z);
+  if (r == 0) p.has_children.v[src] = 1;
+  p.parent.v[item] = src;
+  vec3 kf = vec3(k), raw = p.scaling.v[src];
+  vec3 g = vec3(cell) - (kf - 1.0) * 0.5;
+  p.scaling.v[dst] = raw - p.scale_power * log(kf);
+  vec4 q = p.rotation.v[src];
+  p.xyz.v[dst] = p.xyz.v[src] + rotate(q, 3.4641016151377544 * g * (exp(raw) / kf));
+  p.rotation.v[dst] = q;
+  p.dc.v[dst] = p.dc.v[src];
+  p.opacity.v[dst] = childOpacityLogit(p.opacity.v[src], p.opacity_scale);
+}

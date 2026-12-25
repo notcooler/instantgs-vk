@@ -1,0 +1,13 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+// Sets the top bit of the entries whose moments and statistics restart.
+layout(buffer_reference, scalar) readonly buffer Params { U32 order, mask; uint n, reset_from; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint j = gl_GlobalInvocationID.x;
+  if (j >= p.n) return;
+  uint i = p.order.v[j];
+  if (i >= p.reset_from || p.mask.v[i] != 0) p.order.v[j] = i | 0x80000000u;
+}

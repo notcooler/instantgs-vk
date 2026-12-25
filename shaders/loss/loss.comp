@@ -1,0 +1,109 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+#include "common/atomic_float.glsl"
+// Gradient of  l1 * mean|x-y| + dssim * (1 - mean SSIM) + l2 * mean (x-y)^2  for one view, SSIM with a separable 3-tap
+// window and zero padding. One workgroup writes a 16x16 block and reads a 2-pixel halo.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(constant_id = 0) const uint WRITE_LOSS = 0;
+
+layout(buffer_reference, scalar) readonly buffer Params {
+  V2U color; U32 target; V2U grad; AF32 loss;
+  int width, height;
+  float c1, c2, l1, dssim, l2, grad_scale;
+};
+layout(push_constant) uniform PC { Params p; };
+
+const float EDGE = 0.307801329123, CENTER = 0.384397341753;
+const float RATIO = CENTER / EDGE, EDGE_SQ = EDGE * EDGE;
+const int B = 16, D = B + 2, S = B + 4;  // output, derivative and sample extents
+
+shared vec3 s_image[S * S], s_target[S * S];
+// Pullbacks of half the SSIM to the window sums (upstream's scaling: the factor 2 is in the weight).
+shared vec3 s_dmu[D * D], s_dvar[D * D], s_dcov[D * D];
+shared float s_loss[B * B];
+
+float tapWeight(int k) { return k == 1 ? RATIO : 1.0; }
+
+void main() {
+  const ivec2 base = ivec2(gl_WorkGroupID.xy) * B;
+  const ivec2 size = ivec2(p.width, p.height);
+  const int lane = int(gl_LocalInvocationIndex);
+
+  for (int i = lane; i < S * S; i += B * B) {
+    const ivec2 q = base + ivec2(i % S, i / S) - 2;
+    vec3 x = vec3(0), y = vec3(0);
+    if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, size))) {
+      const uint at = uint(q.y) * uint(size.x) + uint(q.x);
+      const uvec2 c = p.color.v[at];
+      x = vec3(unpackHalf2x16(c.x), unpackHalf2x16(c.y).x);
+      y = unpackUnorm4x8(p.target.v[at]).rgb;
+    }
+    s_image[i] = x;
+    s_target[i] = y;
+  }
+  barrier();
+
+  const float c2 = p.c2 / EDGE_SQ;
+  for (int i = lane; i < D * D; i += B * B) {
+    const ivec2 l = ivec2(i % D, i / D);
+    const ivec2 q = base + l - 1;
+    vec3 dmu = vec3(0), dvar = vec3(0), dcov = vec3(0);
+    if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, size))) {
+      vec3 sx = vec3(0), sy = vec3(0), sxx = vec3(0), syy = vec3(0), sxy = vec3(0);
+      [[unroll]] for (int v = 0; v < 3; ++v)
+        [[unroll]] for (int u = 0; u < 3; ++u) {
+          const int at = (l.y + v) * S + l.x + u;
+          const float w = tapWeight(u) * tapWeight(v);
+          const vec3 x = s_image[at], y = s_target[at], wx = w * x, wy = w * y;
+          sx += wx; sy += wy; sxx += wx * x; syy += wy * y; sxy += wx * y;
+        }
+      const vec3 mu1 = EDGE_SQ * sx, mu2 = EDGE_SQ * sy;
+      const vec3 cn = 2.0 * mu1 * mu2 + p.c1;
+      const vec3 dn = 2.0 * (sxy - mu1 * sy) + c2;
+      const vec3 a = mu1 * mu1 + mu2 * mu2 + p.c1;
+      const vec3 b = (sxx - mu1 * sx) + (syy - mu2 * sy) + c2;
+      const vec3 inv_ab = 1.0 / (a * b);
+      const vec3 ratio = cn * dn * inv_ab * inv_ab;
+      dmu = mu2 * (EDGE_SQ * dn - cn) * inv_ab - mu1 * ratio * (EDGE_SQ * b - a);
+      dvar = -ratio * a;
+      dcov = cn * inv_ab;
+      if (WRITE_LOSS != 0 && all(greaterThanEqual(l, ivec2(1))) && all(lessThanEqual(l, ivec2(B)))) {
+        const int at = (l.y + 1) * S + l.x + 1;
+        const vec3 diff = s_image[at] - s_target[at];
+        const vec3 value = p.dssim * (1.0 - cn * dn * inv_ab) + p.l1 * abs(diff) + p.l2 * diff * diff;
+        s_loss[(l.y - 1) * B + l.x - 1] = value.x + value.y + value.z;
+      }
+    } else if (WRITE_LOSS != 0 && all(greaterThanEqual(l, ivec2(1))) && all(lessThanEqual(l, ivec2(B)))) {
+      s_loss[(l.y - 1) * B + l.x - 1] = 0.0;
+    }
+    s_dmu[i] = dmu;
+    s_dvar[i] = dvar;
+    s_dcov[i] = dcov;
+  }
+  barrier();
+
+  const float inv_count = 1.0 / (3.0 * float(size.x) * float(size.y));
+  const ivec2 l = ivec2(gl_LocalInvocationID.xy), q = base + l;
+  if (all(lessThan(q, size))) {
+    vec3 fmu = vec3(0), fvar = vec3(0), fcov = vec3(0);
+    [[unroll]] for (int v = 0; v < 3; ++v)
+      [[unroll]] for (int u = 0; u < 3; ++u) {
+        const int at = (l.y + v) * D + l.x + u;
+        const float w = tapWeight(u) * tapWeight(v);
+        fmu += w * s_dmu[at]; fvar += w * s_dvar[at]; fcov += w * s_dcov[at];
+      }
+    const int at = (l.y + 2) * S + l.x + 2;
+    const vec3 x = s_image[at], y = s_target[at], diff = x - y;
+    vec3 g = -2.0 * p.dssim * (fmu + x * fvar + y * fcov) + 2.0 * p.l2 * diff;
+    if (p.l1 != 0.0) g += p.l1 * sign(diff);
+    g *= inv_count * p.grad_scale;
+    p.grad.v[uint(q.y) * uint(size.x) + uint(q.x)] = uvec2(packHalf2x16(g.rg), packHalf2x16(vec2(g.b, 0)));
+  }
+  if (WRITE_LOSS != 0 && lane == 0) {
+    float sum = 0.0;
+    for (int i = 0; i < B * B; ++i) sum += s_loss[i];
+    ATOMIC_ADD_F(p.loss.v[0], sum * inv_count);
+  }
+}

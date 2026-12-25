@@ -1,0 +1,41 @@
+#version 460
+// Exact mean squared distance to the three nearest other points.
+#extension GL_GOOGLE_include_directive : require
+#include "init/knn.glsl"
+layout(local_size_x = 64) in;
+vec3 best = vec3(3.402823466e38);  // ascending
+void scanLeaf(uint leaf, vec3 x, uint self) {
+  for (uint i = leaf * FAN; i < min(leaf * FAN + FAN, p.n); ++i) {
+    if (i == self) continue;
+    vec3 e = p.sorted.v[i].xyz - x;
+    float d = dot(e, e);
+    if (d < best.x) best = vec3(d, best.xy);
+    else if (d < best.y) best = vec3(best.x, d, best.y);
+    else if (d < best.z) best.z = d;
+  }
+}
+void main() {
+  uint self = gl_GlobalInvocationID.x;
+  if (self >= p.n) return;
+  vec4 point = p.sorted.v[self];
+  vec3 x = point.xyz;
+  uint own = self / FAN;
+  scanLeaf(own, x, self);
+  uint level = p.top, node = 0;
+  bool walking = true;
+  while (walking) {
+    Box b = p.boxes.v[p.offset[level] + node];
+    vec3 e = max(max(b.lo - x, x - b.hi), vec3(0.0));
+    if (dot(e, e) < best.z) {
+      if (level > 0) { --level; node *= FAN; continue; }
+      if (node != own) scanLeaf(node, x, self);
+    }
+    for (;;) {  // the next sibling, or the next sibling of an ancestor
+      if (level == p.top) { walking = false; break; }
+      if (node % FAN != FAN - 1 && node + 1 < p.count[level]) { ++node; break; }
+      node /= FAN;
+      ++level;
+    }
+  }
+  p.distances.v[floatBitsToUint(point.w)] = (best.x + best.y + best.z) / 3.0;
+}

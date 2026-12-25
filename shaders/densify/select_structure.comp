@@ -1,0 +1,31 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params {
+  DensStatsRef dens; V3U freq; V3F scaling; U32 clone_flags, split_flags, prune, protect;
+  uint n; float ratio_grad, split_ratio, prune_ratio, grad, grad_abs, dense_extent, importance;
+};
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= p.n) return;
+  DensificationStats stats = p.dens.v[i];
+  float grads, grads_abs;
+  meanGradients(stats, grads, grads_abs);
+  bool grad_high = abs(grads) >= p.grad, abs_high = abs(grads_abs) >= p.grad_abs;
+  uvec3 f = p.freq.v[i];
+  float views = float(f.x & 0xffffu);
+  bool valid = views > 0.0;
+  float high = valid ? float(f.x >> 16) / views : 0.0, low = valid ? float(f.y & 0xffffu) / views : 0.0;
+  bool high_ratio = high > p.split_ratio && abs(grads) >= p.ratio_grad;
+  vec3 raw = p.scaling.v[i];
+  float max_scale = exp(max(raw.x, max(raw.y, raw.z)));
+  bool important = views > p.importance;
+  bool clone = important && max_scale <= p.dense_extent && (high_ratio || grad_high);
+  bool split = important && max_scale > p.dense_extent && (high_ratio || abs_high);
+  p.clone_flags.v[i] = uint(clone);
+  p.split_flags.v[i] = uint(split);
+  p.prune.v[i] = uint((low > p.prune_ratio && valid) || (stats.meta & 0x10000u) == 0);
+  p.protect.v[i] = uint(high_ratio || clone || split);
+}

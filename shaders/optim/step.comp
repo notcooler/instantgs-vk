@@ -1,0 +1,185 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+#include "common/gaussian.glsl"
+#include "optim/frame_access.glsl"
+// Projected gradients (conventions: common/gaussian.glsl) -> parameter gradients -> Adam, per Gaussian (upstream
+// preprocessAndStepCUDA).
+layout(local_size_x = 128) in;
+layout(constant_id = 0) const uint VIEWS = 1;
+layout(constant_id = 1) const uint DEGREE = 0;
+
+layout(buffer_reference, scalar) buffer Params {
+  GateRef gate; Cameras cameras;
+  V3F xyz; F32 opacity; V3F scaling; V4F rotation; V3F dc; F32 rest;
+  V2F m_xyz; V2F m_opacity; V2F m_scaling; V2F m_rotation; V4F m_sh;
+  U32 visible; U32 clamped; ProjGradRef grads; V2F grads_abs;
+  DensStatsRef stats;
+  U32 counts;
+  F32 ema_opacity; F32 ema_scaling;  // valid if ema
+  uint count, sparse, collect_stats, ema;
+  float beta1, beta2, eps, inv_bias2;
+  float step_xyz, step_dc, step_opacity, step_scaling, step_rotation, step_sh;
+  float lr_opacity, lr_scaling;  // raw rates of the penalties
+  float scale_reg, entropy_weight, ema_weight;
+};
+layout(push_constant) uniform PC { Params p; };
+
+const float ENTROPY_CUTOFF = 1e-6, PENALTY_LIMIT = 10.0;
+
+float penalty(float gradient, float inv_denominator) {
+  return min(max(gradient * inv_denominator, -PENALTY_LIMIT), PENALTY_LIMIT);
+}
+
+// Advances one element's moments; returns 1 / (bias-corrected root + eps).
+float advance(inout vec2 m, float g) {
+  m.x = m.x * p.beta1 + (1.0 - p.beta1) * g;
+  m.y = sqrt(m.y * m.y * p.beta2 + (1.0 - p.beta2) * (g * g));
+  return 1.0 / (m.y * p.inv_bias2 + p.eps);
+}
+
+// One SH coefficient: three first moments and one root over the mean square of the channels. Returns the step.
+vec3 advanceSh(uint at, vec3 g, float step_size) {
+  vec4 m = p.m_sh.v[at];
+  m.xyz = m.xyz * p.beta1 + (1.0 - p.beta1) * g;
+  m.w = sqrt(m.w * m.w * p.beta2 + (1.0 - p.beta2) * (1.0 / 3.0) * dot(g, g));
+  p.m_sh.v[at] = m;
+  return step_size * m.xyz * (1.0 / (m.w * p.inv_bias2 + p.eps));
+}
+
+void stepOpacity(uint i, float raw, float g, float entropy) {
+  vec2 m = p.m_opacity.v[i];
+  const float inv = advance(m, g);
+  float next = raw - p.step_opacity * m.x * inv;
+  if (entropy != 0.0) next -= p.lr_opacity * penalty(entropy, inv);
+  p.m_opacity.v[i] = m;
+  p.opacity.v[i] = next;
+  if (p.ema != 0u) p.ema_opacity.v[i] -= (next - raw) * p.ema_weight;
+}
+
+void main() {
+  if (p.gate.overflow != 0u) return;
+  const uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * gl_WorkGroupSize.x +
+                 gl_LocalInvocationID.x;
+  if (i >= p.count) return;
+
+  uint views = 0u;
+  [[unroll]] for (uint v = 0u; v < VIEWS; ++v) views |= uint(splatBit(p.visible, v * p.count + i)) << v;
+  const bool visible = views != 0u;
+  if (p.sparse != 0u && !visible) return;
+
+  ProjGrad grads[VIEWS];
+  float grad_opacity = 0.0;
+  bool zero = true;
+  [[unroll]] for (uint v = 0u; v < VIEWS; ++v) {
+    if ((views >> v & 1u) == 0u) continue;
+    const ProjGrad g = p.grads.v[v * p.count + i];
+    zero = zero && g.mean == vec2(0) && g.conic == vec3(0) && g.color == vec3(0);
+    grad_opacity += g.opacity;
+    grads[v] = g;
+  }
+  zero = zero && grad_opacity == 0.0;
+
+  if (p.collect_stats != 0u && visible) {
+    DensificationStats s = p.stats.v[i];
+    [[unroll]] for (uint v = 0u; v < VIEWS; ++v) {
+      if ((views >> v & 1u) == 0u) continue;
+      const GpuCamera cam = p.cameras.v[v];
+      s.grad_accum += length(ndcMeanGrad(grads[v].mean, cam));
+      s.grad_accum_abs += length(ndcMeanGrad(p.grads_abs.v[v * p.count + i], cam));
+      s.meta = (s.meta & 0xffff0000u) | ((s.meta + 1u) & 0xffffu);
+    }
+    s.meta |= 0x10000u;
+    p.stats.v[i] = s;
+  }
+
+  const float raw_opacity = p.opacity.v[i];
+  const float alpha = sigmoid(raw_opacity);
+  float entropy = 0.0;
+  bool entropy_applies = false;
+  if (p.entropy_weight != 0.0 && visible) {
+    float inverse_counts = 0.0;
+    [[unroll]] for (uint v = 0u; v < VIEWS; ++v)
+      if ((views >> v & 1u) != 0u && p.counts.v[v] != 0u) inverse_counts += 1.0 / float(p.counts.v[v]);
+    entropy_applies = inverse_counts > 0.0 && !(alpha <= ENTROPY_CUTOFF || alpha >= 1.0 - ENTROPY_CUTOFF);
+    if (entropy_applies) entropy = p.entropy_weight * inverse_counts * (alpha * (1.0 - alpha) * -raw_opacity);
+  }
+
+  // A visible Gaussian that no pixel used only takes the entropy step.
+  if (visible && p.sparse != 0u && zero) {
+    if (entropy_applies) stepOpacity(i, raw_opacity, 0.0, entropy);
+    return;
+  }
+
+  const vec3 pos = p.xyz.v[i], raw_scaling = p.scaling.v[i];
+  const vec4 raw_rotation = p.rotation.v[i];
+  const vec3 scale = activateScale(raw_scaling);
+  vec3 g_xyz = vec3(0), g_scaling = vec3(0), g_dc = vec3(0);
+  vec4 g_rotation = vec4(0);
+  vec3 g_color[VIEWS], dir[VIEWS], g_dir[VIEWS];
+  float inv_length[VIEWS];
+  if (visible) {
+    const mat3 R = quatToRotation(activateRotation(raw_rotation));
+    mat3 grad_m = mat3(0.0);
+    [[unroll]] for (uint v = 0u; v < VIEWS; ++v) {
+      if ((views >> v & 1u) == 0u) continue;
+      const GpuCamera cam = p.cameras.v[v];
+      g_xyz += projectionBackward(grads[v], pos, scale, R, cam, grad_m);
+      g_color[v] = maskClamped(grads[v].color, clampBits(p.clamped, v * p.count + i));
+      const vec3 delta = pos - cam.campos;
+      inv_length[v] = inversesqrt(dot(delta, delta));
+      dir[v] = delta * inv_length[v];
+      g_dir[v] = vec3(0);
+      g_dc += SH_C0 * g_color[v];
+    }
+    scaleRotationGrad(scale, raw_rotation, R, grad_m, g_scaling, g_rotation);
+
+    if (DEGREE > 0u) {
+      const int coefficients = shRestCount(int(DEGREE));
+      for (int k = 0; k < coefficients; ++k) {
+        const uint at = i * 45u + uint(k) * 3u;
+        const vec3 c = shRestAt(p.rest, i, k);
+        vec3 g = vec3(0);
+        [[unroll]] for (uint v = 0u; v < VIEWS; ++v) {
+          if ((views >> v & 1u) == 0u) continue;
+          g += shRestBasis(k, dir[v]) * g_color[v];
+          g_dir[v] += shRestBasisGrad(k, dir[v]) * dot(c, g_color[v]);
+        }
+        const vec3 next = c - advanceSh(i * 16u + uint(k) + 1u, g, p.step_sh);
+        p.rest.v[at] = next.x; p.rest.v[at + 1u] = next.y; p.rest.v[at + 2u] = next.z;
+      }
+      [[unroll]] for (uint v = 0u; v < VIEWS; ++v)
+        if ((views >> v & 1u) != 0u) g_xyz += inv_length[v] * (g_dir[v] - dot(dir[v], g_dir[v]) * dir[v]);
+    }
+  }
+
+  p.dc.v[i] -= advanceSh(i * 16u, g_dc, p.step_dc);
+
+  vec3 next_xyz = pos, next_scaling = raw_scaling;
+  [[unroll]] for (int k = 0; k < 3; ++k) {
+    vec2 m = p.m_xyz.v[i * 3u + k];
+    const float inv = advance(m, g_xyz[k]);
+    next_xyz[k] -= p.step_xyz * m.x * inv;
+    p.m_xyz.v[i * 3u + k] = m;
+  }
+  p.xyz.v[i] = next_xyz;
+  [[unroll]] for (int k = 0; k < 3; ++k) {
+    vec2 m = p.m_scaling.v[i * 3u + k];
+    const float inv = advance(m, g_scaling[k]);
+    next_scaling[k] -= p.step_scaling * m.x * inv;
+    if (p.scale_reg != 0.0) next_scaling[k] -= p.lr_scaling * penalty(p.scale_reg * scale[k], inv);
+    p.m_scaling.v[i * 3u + k] = m;
+    if (p.ema != 0u) p.ema_scaling.v[i * 3u + k] -= (next_scaling[k] - raw_scaling[k]) * p.ema_weight;
+  }
+  p.scaling.v[i] = next_scaling;
+  vec4 next_rotation = raw_rotation;
+  [[unroll]] for (int k = 0; k < 4; ++k) {
+    vec2 m = p.m_rotation.v[i * 4u + k];
+    const float inv = advance(m, g_rotation[k]);
+    next_rotation[k] -= p.step_rotation * m.x * inv;
+    p.m_rotation.v[i * 4u + k] = m;
+  }
+  p.rotation.v[i] = next_rotation;
+  stepOpacity(i, raw_opacity, visible ? grad_opacity * (1.0 - alpha) * alpha : 0.0, entropy);
+}

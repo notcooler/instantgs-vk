@@ -1,0 +1,11 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "densify/common.glsl"
+layout(local_size_x = 256) in;
+layout(buffer_reference, scalar) readonly buffer Params { U32 ids, ineligible, prune; uint n, max_remove; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  int take = min(int(p.max_remove), int(p.n) - int(p.ineligible.v[0]) - 1);
+  uint j = gl_GlobalInvocationID.x;
+  if (int(j) < take) p.prune.v[p.ids.v[j]] = 1;
+}

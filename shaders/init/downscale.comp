@@ -1,0 +1,27 @@
+#version 460
+// Antialiased bilinear downscale (PyTorch _upsample_bilinear2d_aa, align_corners = false) of an RGBA8 image.
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar) readonly buffer Params { U32 src, dst; ivec2 in_size, out_size; vec2 scale; };
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(at, p.out_size))) return;
+  vec2 support = max(p.scale, vec2(1.0));  // of the triangle filter, in input pixels
+  vec2 center = (vec2(at) + 0.5) * p.scale;
+  ivec2 lo = max(ivec2(center - support + 0.5), ivec2(0));
+  ivec2 hi = min(ivec2(center + support + 0.5), p.in_size);
+  vec3 sum = vec3(0.0);
+  float weights = 0.0;
+  for (int y = lo.y; y < hi.y; ++y) {
+    float wy = max(1.0 - abs((float(y) + 0.5 - center.y) / support.y), 0.0);
+    for (int x = lo.x; x < hi.x; ++x) {
+      float w = wy * max(1.0 - abs((float(x) + 0.5 - center.x) / support.x), 0.0);
+      sum += w * unpackUnorm4x8(p.src.v[y * p.in_size.x + x]).rgb;
+      weights += w;
+    }
+  }
+  uvec3 c = uvec3(clamp(sum / weights, 0.0, 1.0) * 255.0 + 0.5);
+  p.dst.v[at.y * p.out_size.x + at.x] = c.r | (c.g << 8) | (c.b << 16) | 0xff000000u;
+}
