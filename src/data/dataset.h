@@ -1,0 +1,67 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+#include "data/schedule.h"
+#include "train/types.h"
+namespace igs {
+
+struct PointCloud {
+  std::vector<float> xyz, rgb;     // rgb in 0..1
+  size_t size() const { return xyz.size() / 3; }
+};
+
+struct CameraInfo {
+  std::string name;                // image name without extension
+  std::string image_path;
+  int width = 0, height = 0;       // COLMAP size
+  double fovx = 0, fovy = 0;
+  std::array<double, 9> R{};       // as upstream (camera-to-world rotation, row-major)
+  std::array<double, 3> T{};
+};
+
+struct Image { int width = 0, height = 0; std::vector<uint8_t> rgb; };  // tightly packed RGB8
+
+struct SceneInfo {
+  std::vector<CameraInfo> cameras; // all, in COLMAP order
+  std::vector<int> train, test;    // indices, sorted by name; test every 8th if eval
+  PointCloud points;
+  double radius = 0;               // cameras_extent
+  std::string ply_path;            // points3D.ply used, or empty
+};
+
+SceneInfo readColmapScene(const std::string& path, const std::string& images, bool eval, bool need_points);
+GpuCamera gpuCamera(const CameraInfo& info, int width, int height);
+// Decodes JPEG/PNG and resizes as upstream utils/image_prefetch.py (same target size rule and PIL resampling filter).
+Image loadImage(const std::string& path, int resolution);
+std::vector<Image> loadImages(const std::vector<std::string>& paths, int resolution);  // thread pool
+void writePng(const std::string& path, int width, int height, const uint8_t* rgb);
+
+// Host copy of a trained model.
+struct HostModel {
+  size_t count = 0;
+  std::vector<float> xyz, opacity, scaling, rotation, dc, sh_rest;  // layouts of GaussianBuffers
+};
+void savePly(const std::string& path, const HostModel& m);   // upstream format: int8 f_rest + f_rest_exponent element
+HostModel loadPly(const std::string& path);                  // upstream format or plain 3DGS float PLY
+void uploadModel(Context& ctx, const HostModel& h, Model& model);    // render-only model
+HostModel downloadModel(Context& ctx, const Model& model);
+
+// Camera batches: port of CameraSet.sample_camera_batches. result[iteration] = train-camera rows (iteration >= 1).
+// shapes[row] identifies the image size of that row.
+std::vector<std::vector<int>> sampleCameraBatches(const std::vector<int>& shapes, const CompiledSchedule& s,
+                                                  int iterations, uint64_t seed);
+
+// Model-folder files, compatible with upstream (cfg_args name and JSON keys, cameras.json, input.ply, results.json,
+// point_cloud/iteration_N/point_cloud.ply).
+void writeConfig(const TrainOptions& o);
+TrainOptions readConfig(const std::string& model_path);
+void writeCamerasJson(const std::string& model_path, const SceneInfo& s);
+void writeInputPly(const std::string& model_path, const SceneInfo& s);
+std::string pointCloudPath(const std::string& model_path, int iteration);
+int findMaxIteration(const std::string& model_path);
+void updateResults(const std::string& model_path, const std::string& method, const std::map<std::string, double>& values,
+                   bool replace, const std::vector<std::string>& clear_keys = {});
+}

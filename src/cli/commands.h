@@ -1,0 +1,11 @@
+#pragma once
+#include <string>
+#include <vector>
+namespace igs {
+using Args = std::vector<std::string>;
+int cmdTrain(const Args& a);     // train.py
+int cmdRender(const Args& a);    // render.py
+int cmdEval(const Args& a);      // full_eval.py
+int cmdView(const Args& a);      // instantgs-viewer
+int cmdLpips(const Args& a);     // convert LPIPS weights
+}
