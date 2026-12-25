@@ -73,6 +73,30 @@ The CUDA execution machinery is replaced:
 * When a step needs more tile pairs than allocated, a GPU latch stops all later updates and training replays from
   that step.
 
+## Results
+
+Tanks&Temples at full size with the default preset, scored on the held-out views:
+
+| | PSNR | SSIM | LPIPS | Gaussians |
+|---|---|---|---|---|
+| truck | 25.39 | 0.889 | 0.141 | 0.94M |
+| train | 21.80 | 0.825 | 0.207 | 0.69M |
+| **Average, this port** | **23.59** | **0.857** | **0.174** | **0.81M** |
+| Average, original (its README) | 23.58 | 0.857 | 0.172 | 0.8M |
+
+These runs used llvmpipe, Mesa's CPU implementation of Vulkan, on 4 cores, where training took about 30 minutes per
+scene. **Speed on a real GPU has not been measured**, so the original's subsecond training time is not claimed here.
+The other 11 benchmark scenes and the quality preset have not been run. Peak device memory was 4.7 GB.
+
+## Tests
+
+```bash
+cmake -B build -G Ninja -DINSTANTGS_TESTS=ON && ninja -C build && for t in build/test_*; do $t || echo "FAILED $t"; done
+```
+
+Each GPU module is checked against an independent CPU implementation or finite differences.
+`tests/data_vs_reference.py` compares loading, schedule and PLY code with a checkout of the original.
+
 ## License
 
 Apache-2.0, as the original. Third-party code in `third_party/` keeps its own licenses.

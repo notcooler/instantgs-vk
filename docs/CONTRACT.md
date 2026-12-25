@@ -1,6 +1,6 @@
-# instantgs-vk: rules for module authors
+# instantgs-vk: rules for modules
 
-Goal: InstantGS (https://github.com/jonggul2/InstantGS, checked out at /home/user/ref/InstantGS) as one self-contained
+Goal: InstantGS (https://github.com/jonggul2/InstantGS) as one self-contained
 Vulkan 1.3 binary. The reference defines WHAT is computed: port formulas, constants, thresholds, epsilons and ordering
 exactly. HOW is free: CUDA machinery (launch graphs, occupancy routes, tile splitting, fp8/int8 packed storage, kernel
 prewarming, lookback reuse) is not ported unless it changes results.
@@ -17,8 +17,5 @@ prewarming, lookback reuse) is not ported unless it changes results.
   reduce-then-scan, not lookback.
 * Buffers may be destroyed freely (deferred). Allocation inside recording is allowed but slow.
 * Persistent state is mutated only when `gate.overflow == 0` (types.h).
-* The GPU here is llvmpipe (4 CPU cores shared by several people): keep tests small and build in your own directory:
-  `cmake -B build-<you> -G Ninja -DINSTANTGS_TESTS=ON && ninja -C build-<you> -j2 test_<yours>`.
-  Run tests with INSTANTGS_VALIDATION=1 at least once.
-* Only edit files you own. If a shared header must change, make the smallest compatible change and say so in your report.
-* Do not commit; the integrator does.
+* Keep tests small enough for llvmpipe and run them with INSTANTGS_VALIDATION=1.
+* Never pass a null address that a shader may read, even in a branch that is not taken.
