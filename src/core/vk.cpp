@@ -74,7 +74,9 @@ Context::Context(const ContextOptions& o) {
   physical = devices[index];
   vkGetPhysicalDeviceMemoryProperties(physical, &mem_props);
   VkPhysicalDeviceSubgroupProperties sub{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
-  VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sub};
+  VkPhysicalDeviceSubgroupSizeControlProperties sizes{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES,
+                                                      &sub};
+  VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sizes};
   vkGetPhysicalDeviceProperties2(physical, &p2);
   props = p2.properties;
   subgroup_size = sub.subgroupSize;
@@ -104,6 +106,10 @@ Context::Context(const ContextOptions& o) {
   if (!ext_af) s13.pNext = nullptr;
   vkGetPhysicalDeviceFeatures2(physical, &s2);
   float_atomics = ext_af && af.shaderBufferFloat32AtomicAdd && !getenv("INSTANTGS_NO_FLOAT_ATOMICS");
+  constexpr VkSubgroupFeatureFlags kClusters = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_CLUSTERED_BIT;
+  subgroup_clusters = s13.computeFullSubgroups && s13.subgroupSizeControl && sizes.minSubgroupSize >= 16 &&
+                      sizes.maxSubgroupSize <= 128 && (sub.supportedOperations & kClusters) == kClusters &&
+                      (sub.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) && !getenv("INSTANTGS_NO_SUBGROUPS");
   const struct { VkBool32 ok; const char* name; } need[] = {
       {s2.features.shaderInt16, "shaderInt16"}, {s11.storageBuffer16BitAccess, "storageBuffer16BitAccess"},
       {s12.storageBuffer8BitAccess, "storageBuffer8BitAccess"}, {s12.shaderInt8, "shaderInt8"},
@@ -354,6 +360,7 @@ VkPipeline Context::pipeline(const std::string& name, const std::vector<uint32_t
   VkSpecializationInfo si{uint32_t(entries.size()), entries.data(), spec.size() * 4, spec.data()};
   VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
   ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  if (name.ends_with("_subgroup")) ci.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
   ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; ci.stage.module = m; ci.stage.pName = "main";
   ci.stage.pSpecializationInfo = spec.empty() ? nullptr : &si;
   ci.layout = layout;

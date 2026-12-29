@@ -1,0 +1,8 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/scene.glsl"
+// uses common/atomic_float.glsl
+#extension GL_KHR_shader_subgroup_clustered : require
+#define SUBGROUP
+#include "raster/backward.glsl"

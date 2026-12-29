@@ -106,6 +106,7 @@ struct Context {
   VkPhysicalDeviceProperties props{};
   VkPhysicalDeviceMemoryProperties mem_props{};
   uint32_t subgroup_size = 0;       // device default; shaders must not assume a specific size
+  bool subgroup_clusters = false;   // shaders named *_subgroup may be used: clustered arithmetic, full subgroups >= 16
   bool float_atomics = false;       // else shaders including atomic_float.glsl use their CAS build automatically
   uint64_t submitted = 0;           // last submitted timeline value
   VkDeviceSize allocated = 0, peak_allocated = 0;

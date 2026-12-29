@@ -25,7 +25,7 @@ struct RasterParams {
 enum Counter { kSplats, kPairs, kLiveSplats, kLivePairs };
 // Byte offsets of indirect arguments in the counter buffer; kArgsLarge is C_LARGE_ARGS.
 constexpr VkDeviceSize kArgsSplats = 32, kArgsLarge = 48, kArgsPairs = 64, kCounterBytes = 80;
-constexpr uint32_t kMinPairs = 1u << 20, kPairsPerSplat = 3;
+constexpr uint32_t kMinPairs = 1u << 20, kPairsPerSplat = 3, kPairsPerPixel = 4;
 
 }  // namespace
 
@@ -101,7 +101,10 @@ void Rasterizer::reserve(uint32_t gaussians, int views, int width, int height, b
     s.grow(f.grads, splats * sizeof(ProjGrad));
     s.grow(f.grads_abs, splats * 8);
   }
-  if (!s.pair_cap) s.setPairs(std::max<uint64_t>(kMinPairs, std::min<uint64_t>(splats * kPairsPerSplat, 1u << 28)));
+  // An overflow in training replays several steps, so that starts with what a trained scene needs.
+  const uint64_t pairs = std::clamp<uint64_t>(std::max(splats * kPairsPerSplat, training ? pixels * kPairsPerPixel : 0),
+                                              kMinPairs, 1u << 28);
+  if (!s.pair_cap || (training && s.pair_cap < pairs)) s.setPairs(uint32_t(pairs));
 }
 
 void Rasterizer::forward(Cmd& cmd, const RasterInput& in) {
@@ -187,7 +190,7 @@ void Rasterizer::backward(Cmd& cmd, const RasterInput& in, bool abs_grad, float 
   cmd.barrier();
   cmd.dispatch("raster/clear_grads", s.p, groups(s.p.count, 256), s.p.views, 1, {abs_grad});
   cmd.barrier();
-  cmd.dispatch("raster/backward", s.p, s.p.tiles_x, s.p.tiles_y, s.p.views, {abs_grad, in.stats});
+  cmd.dispatch(s.ctx.subgroup_clusters ? "raster/backward_subgroup" : "raster/backward", s.p, s.p.tiles_x, s.p.tiles_y, s.p.views, {abs_grad, in.stats});
   cmd.barrier();
 }
 

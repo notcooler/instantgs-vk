@@ -1,6 +1,10 @@
 // Splat evaluation shared by blend and backward, so both see the same alphas. One invocation per pixel of a tile;
 // splats are fetched in rounds of 128, one per invocation.
+#ifdef FLAT_WORKGROUP  // full subgroups need a multiple of the subgroup size in x
+layout(local_size_x = 128) in;
+#else
 layout(local_size_x = 16, local_size_y = 8) in;
+#endif
 #ifndef ROUND
 #define ROUND 128u
 #endif
