@@ -13,8 +13,8 @@ public:
   // Records the update for one draw AFTER raster backward and AFTER Optimizer::step: upstream launches the Adam step
   // first, so opacity, scaling and rotation are the updated ones while the frame is that of this iteration's forward.
   // Gated. maps[i] is the structure tensor of view i. The per-view seed is freqSeedHash(seed ^ (iteration * 8 + i)).
-  void update(Cmd& cmd, Model& model, const RasterFrame& frame, const RasterInput& in, const std::vector<Addr>& maps,
-              uint64_t seed, int iteration, const Buffer& gate);
+  void update(Cmd& cmd, Model& model, const RasterFrame& frame, const RasterInput& in,
+              const std::vector<const Buffer*>& maps, uint64_t seed, int iteration, const Buffer& gate);
   struct Impl;
   std::unique_ptr<Impl> impl;
 };
