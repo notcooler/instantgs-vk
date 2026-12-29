@@ -1,6 +1,6 @@
 # Web version: plan
 
-Status: phases 0 to 2 are done, phase 3 is next. Written 2026-12-29 against v0.1.1.
+Status: phases 0 to 4 are done; the release (phase 5) is next. Written 2026-12-29 against v0.1.1.
 
 ## Goal
 
@@ -167,7 +167,7 @@ Truck in Chrome 159 (`bench`, packed, one run): **15.4 s**, 25.40 dB, 942,486 Ga
 * 25 to 50 s: tune the slowest stages first (native: backward 42%, tile sort 14%, blend 13%, Adam 12%);
 * over 50 s: stop and decide with the user whether a slower trainer or only a viewer is worth finishing.
 
-### 3. The app (three agents in parallel)
+### 3. The app (three agents in parallel): done
 
 The lead first fixes the messages between page and worker in `web/app/protocol.ts`.
 
@@ -179,7 +179,15 @@ The lead first fixes the messages between page and worker in `web/app/protocol.t
 
 The live view uses the trainer's own rasterizer, so what is shown is exactly what is trained.
 
-### 4. Real scenes and hardening (one agent)
+### 4. Real scenes and hardening (one agent): done
+
+* Results are in the README. The live view costs under 1% when still and 5% when moved all the time.
+* `web/tests/failures.ts`: a crashed GPU process, a request for too much memory and a background tab are handled.
+* `web/tests/soak.ts`: 38 trainings without a crash or growing memory, 12 of them with two browsers at once. One crash
+  of the page ("Page crashed") was seen during development, while other work was running, and never again; the cause is
+  unknown.
+* Open: a card that really runs full (only a request that is too large was tried), other GPUs, and the CI job for the
+  web version, which has not run yet. Start it by hand before the first release.
 
 * All five goals checked and written into the README with real numbers, slower or not.
 * truck, train, drjohnson, playroom; then school at `-r 8` and `-r 4`.

@@ -172,10 +172,33 @@ On truck the backward pass takes 42% of the GPU time, the tile sort 14%, blendin
 atomic float addition in buffers, so it runs the compare-and-swap shaders. The original's subsecond training time was
 measured on other hardware and is not claimed here. The nine Mip-NeRF 360 scenes have not been run.
 
+## In the browser
+
+`web/` holds a version for Chrome and Edge: open a COLMAP folder, watch it train on your own GPU, download the PLY. The
+photos stay on the computer. It is the same C++ as WebAssembly with the shaders rewritten for WebGPU. How to build and
+host it: [web/README.md](web/README.md).
+
+Measured on the same RX 6600 with Chrome 159 and a still live view, against this program with the same options
+(`--compact_box_mult 0.7 --lambda_dssim 1`, full size, so Deep Blending differs from the table above):
+
+| | Browser | Native | PSNR, browser / native |
+|---|---|---|---|
+| truck | 15.1 s | 12.5 s | 25.42 / 25.42 |
+| train | 14.5 s | 12.4 s | 21.83 / 21.79 |
+| drjohnson | 16.2 s | 13.0 s | 29.52 / 29.50 |
+| playroom | 12.6 s | 10.0 s | 30.87 / 30.86 |
+| 1,534 drone photos with lens distortion, 960x540 | 21.9 s | 17.5 s | 19.89 / 19.86 |
+
+These are training times. The first training after opening the page takes about 3 s longer, because it compiles the
+shaders (included in the last row), and reading the photos comes on top: 2 to 5 s for the first four, 89 s for the 1,534
+photos in 4K. Moving the camera all the time while training costs about 5%.
+
+LPIPS, `--precision full` and fisheye cameras are not available there. Firefox, Safari and other GPUs have not been tried.
+
 ## Releases
 
 `instantgs --version` prints the version, which each build takes from the git tag. To publish one, tag a commit of main;
-CI builds and tests it, then creates the GitHub release with the Linux and Windows binaries.
+CI builds and tests it, then creates the GitHub release with the Linux and Windows binaries and the web version.
 Ordinary pushes do not run CI; start it by hand with `gh workflow run build`:
 
 ```bash
