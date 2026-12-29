@@ -33,7 +33,7 @@ void main() {
   float inv_det = 1.0 / det;
   vec3 conic = CONIC_LOG2_SCALE * vec3(cov.z, -cov.y, cov.x) * inv_det;
   float opacity = sigmoid(p.opacity.v[i]) * sqrt(det_raw * inv_det);
-  SplatGeometry s = SplatGeometry(mean, packHalf2x16(conic.xy), packHalf2x16(vec2(conic.z, opacity)));
+  SplatGeometry s = SplatGeometry(mean, packHalf(conic.xy), packHalf(vec2(conic.z, opacity)));
 
   vec4 q = negatedConicOpacity(s);
   TileWalk g = prepareTileWalk(mean, q, ivec2(p.tiles_x, p.tiles_y), p.box_mult, size - 1.0);
@@ -69,7 +69,7 @@ void main() {
   uint clamp_bits;
   vec3 rgb = shColor(p.dc.v[i], p.sh_rest, i, p.degree, pos, cam.campos, clamp_bits);
   if (p.training != 0u) p.clamped.v[splat] = uint8_t(clamp_bits);
-  p.appearance.v[splat] = uvec2(packHalf2x16(rgb.rg), packHalf2x16(vec2(rgb.b, log2(min(q.w, MAX_ALPHA)))));
+  p.appearance.v[splat] = uvec2(packHalf(rgb.rg), packHalf(vec2(rgb.b, log2(min(q.w, MAX_ALPHA)))));
   p.tile_count.v[splat] = tiles;
   // Upstream's depth code: depth / (depth + extent) in the key bits left over by the tile ID.
   float levels = float(1u << p.depth_bits);

@@ -99,7 +99,7 @@ void main() {
     vec3 g = -2.0 * p.dssim * (fmu + x * fvar + y * fcov) + 2.0 * p.l2 * diff;
     if (p.l1 != 0.0) g += p.l1 * sign(diff);
     g *= inv_count * p.grad_scale;
-    p.grad.v[uint(q.y) * uint(size.x) + uint(q.x)] = uvec2(packHalf2x16(g.rg), packHalf2x16(vec2(g.b, 0)));
+    p.grad.v[uint(q.y) * uint(size.x) + uint(q.x)] = uvec2(packHalf(g.rg), packHalf(vec2(g.b, 0)));
   }
   if (WRITE_LOSS != 0 && lane == 0) {
     float sum = 0.0;

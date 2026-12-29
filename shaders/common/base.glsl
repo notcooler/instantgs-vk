@@ -23,3 +23,12 @@ layout(buffer_reference, scalar, buffer_reference_align = 4) buffer V2U { uvec2 
 layout(buffer_reference, scalar, buffer_reference_align = 4) buffer V4U { uvec4 v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 1) buffer U8 { uint8_t v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 2) buffer U16 { uint16_t v[]; };
+
+// packHalf2x16 may round either way (AMD truncates, which darkens every blended colour); this rounds to nearest even by
+// handing it values that a half represents exactly.
+vec2 roundToHalf(vec2 x) {
+  uvec2 b = floatBitsToUint(x);
+  vec2 normal = uintBitsToFloat((b + 0xfffu + ((b >> 13) & 1u)) & ~0x1fffu);
+  return mix(normal, roundEven(x * 16777216.0) * 5.9604644775390625e-8, lessThan(abs(x), vec2(6.103515625e-5)));
+}
+uint packHalf(vec2 x) { return packHalf2x16(roundToHalf(x)); }

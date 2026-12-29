@@ -36,6 +36,6 @@ void main() {
   if (!inside) return;
   rgb += T * p.background;
   uint at = (view * p.height + pix.y) * p.width + pix.x;
-  p.color.v[at] = uvec2(packHalf2x16(rgb.rg), packHalf2x16(vec2(rgb.b, 0)));
+  p.color.v[at] = uvec2(packHalf(rgb.rg), packHalf(vec2(rgb.b, 0)));
   if (p.training != 0u) p.total.v[at] = rgb;
 }
