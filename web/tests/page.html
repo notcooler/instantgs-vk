@@ -1,11 +1,17 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>instantgs-web tests</title>
+<input type="file" id="scene" webkitdirectory>
 <script type="module">
   window.runTest = job => new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = e => { worker.terminate(); resolve(e.data); };
+    worker.onmessage = ({ data }) => {
+      if (data.line !== undefined) return window.echo?.(data.line);
+      worker.terminate();
+      resolve(data.result);
+    };
     worker.onerror = e => reject(new Error(e.message || 'the worker failed'));
-    worker.postMessage(job);
+    const files = [...document.querySelector('#scene').files];
+    worker.postMessage({ ...job, scene: files.length ? files : undefined });
   });
 </script>

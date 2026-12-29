@@ -59,7 +59,10 @@ const PlyProperty* PlyElement::property(const std::string& n) const {
 }
 
 PlyFile readPly(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
+  std::vector<char> buffer(1 << 20);  // large reads, see readTextFile
+  std::ifstream f;
+  f.rdbuf()->pubsetbuf(buffer.data(), std::streamsize(buffer.size()));
+  f.open(path, std::ios::binary);
   if (!f) throw std::runtime_error("cannot open " + path);
   const auto line = [&] {
     std::string s;

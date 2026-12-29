@@ -13,7 +13,10 @@ EM_JS(void, gpuText, (int error, char* to, int size), {
   stringToUTF8(error ? Module.gpu.error : Module.gpu.description, to, size);
 });
 EM_JS(void, gpuDestroy, (uint32_t id), { Module.gpu.destroy(id); });
-EM_JS(void, gpuBegin, (), { Module.gpu.begin(); });
+EM_JS(void, gpuBegin, (int profile), {
+  Module.gpu.profile = !!profile;
+  Module.gpu.begin();
+});
 EM_JS(int, gpuSubmit, (double value), { return Module.gpu.submit(value); });
 EM_JS(int, gpuDone, (double value), { return Module.gpu.done(value); });
 EM_JS(double, gpuPush, (const void* data, size_t bytes), { return Module.gpu.push(data, bytes); });
@@ -110,7 +113,7 @@ Cmd& Context::begin() {
   wait(c.value);
   readZones(c);
   c.value = submitted + 1;
-  gpuBegin();
+  gpuBegin(profile);
   recording = true;
   return c;
 }

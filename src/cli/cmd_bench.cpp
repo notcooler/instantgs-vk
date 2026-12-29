@@ -107,6 +107,15 @@ BenchOptions parse(const Args& a) {
   return o;
 }
 
+#ifdef __EMSCRIPTEN__
+Json describeDevice(const Context& ctx) {
+  Json d = Json::object();
+  d["name"] = Json::of(ctx.device_name);
+  d["api"] = Json::of(std::string("WebGPU"));
+  printf("GPU             %s (WebGPU)\n\n", ctx.device_name.c_str());
+  return d;
+}
+#else
 Json describeDevice(const Context& ctx) {
   VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
   VkPhysicalDeviceProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
@@ -134,6 +143,7 @@ Json describeDevice(const Context& ctx) {
          double(local) / (1u << 30));
   return d;
 }
+#endif
 
 double fromHalf(uint32_t h) {
   const int e = h >> 10 & 31, m = h & 1023;

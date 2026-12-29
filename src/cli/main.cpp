@@ -6,9 +6,10 @@
 #include "cli/commands.h"
 #include "core/platform.h"
 #include "core/version.h"
-#include "core/vk.h"
+#include "core/gpu.h"
 
 namespace {
+#ifndef __EMSCRIPTEN__
 int devices(const igs::Args&) {
   igs::vkCheck(volkInitialize(), "Vulkan loader");
   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -30,6 +31,7 @@ int devices(const igs::Args&) {
   vkDestroyInstance(instance, nullptr);
   return 0;
 }
+#endif
 
 const char* kUsage =
     "InstantGS: 3D Gaussian Splatting training, evaluation and viewing on Vulkan\n\n"
@@ -51,7 +53,10 @@ int main(int argc, char** argv) {
   const std::map<std::string, std::function<int(const igs::Args&)>> commands{
       {"train", igs::cmdTrain}, {"render", igs::cmdRender}, {"eval", igs::cmdEval},
       {"view", igs::cmdView},   {"lpips", igs::cmdLpips},   {"bench", igs::cmdBench},
-      {"export", igs::cmdExport}, {"devices", devices}};
+#ifndef __EMSCRIPTEN__
+      {"devices", devices},
+#endif
+      {"export", igs::cmdExport}};
   igs::initConsole();
   const std::string name = argc > 1 ? argv[1] : "";
   if (name == "version" || name == "--version" || name == "-V") { printf("instantgs %s\n", igs::kVersion); return 0; }

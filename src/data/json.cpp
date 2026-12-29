@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <iterator>
 #include <stdexcept>
 #include "core/platform.h"
@@ -27,9 +28,14 @@ std::string pyFloat(double v) {
 }
 
 std::string readTextFile(const std::string& path) {
-  std::ifstream f(path, std::ios::binary);
-  if (!f) throw std::runtime_error("cannot open " + path);
-  return {std::istreambuf_iterator<char>(f), {}};
+  // In one piece: every read call is slow for files that a browser hands to the web version.
+  const std::unique_ptr<FILE, int (*)(FILE*)> f(fopen(path.c_str(), "rb"), &fclose);
+  std::error_code error;
+  const auto bytes = std::filesystem::file_size(path, error);
+  if (!f || error) throw std::runtime_error("cannot open " + path);
+  std::string text(size_t(bytes), '\0');
+  text.resize(fread(text.data(), 1, text.size(), f.get()));
+  return text;
 }
 
 void replaceTextFile(const std::string& path, const std::string& text) {

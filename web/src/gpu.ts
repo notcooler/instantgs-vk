@@ -23,6 +23,7 @@ export class Gpu {
   #heap: () => Uint8Array;
   #device!: GPUDevice;
   #limit = 0;
+  #profiling = false;
   #entries = new Map<number, Entry>();
   #next = 1;
   #templates = new Map<string, Template>();
@@ -73,7 +74,8 @@ export class Gpu {
         maxComputeInvocationsPerWorkgroup: l.maxComputeInvocationsPerWorkgroup,
         maxComputeWorkgroupSizeX: l.maxComputeWorkgroupSizeX, maxComputeWorkgroupSizeY: l.maxComputeWorkgroupSizeY,
       } });
-      this.profile = profile && features.length > 0;
+      this.#profiling = features.length > 0;
+      this.profile = profile;
       const i = adapter.info;
       this.description = i.device || [i.vendor, i.architecture].filter(Boolean).join(' ') || 'unknown GPU';
       this.#device.lost.then(info => {
@@ -99,9 +101,14 @@ export class Gpu {
     console.error(`[webgpu] ${message}`);
   }
 
+  /** Leaves nothing that belongs to the device, so that open() can start again. */
   close() {
-    this.#pass = this.#encoder = undefined;
     this.#device?.destroy();
+    this.#pass = this.#encoder = this.#indirect = this.#queries = undefined;
+    for (const cache of [this.#entries, this.#programs, this.#groups, this.#uniformLayouts, this.#running]) cache.clear();
+    for (const list of [this.#nulls, this.#checks, this.#arenas, this.#uploads, this.#reads, this.#pool]) list.length = 0;
+    this.#lost = '';
+    this.#completed = 0;
   }
 
   // ---- buffers ----
@@ -167,7 +174,7 @@ export class Gpu {
   #computePass(): GPUComputePassEncoder {
     if (this.#pass) return this.#pass;
     let timestampWrites: GPUComputePassTimestampWrites | undefined;
-    if (this.profile && this.#zone && this.#timed.length < MAX_PASSES) {
+    if (this.#profiling && this.profile && this.#zone && this.#timed.length < MAX_PASSES) {
       this.#queries ??= this.#device.createQuerySet({ type: 'timestamp', count: 2 * MAX_PASSES });
       const at = 2 * this.#timed.length;
       this.#timed.push(this.#zone);

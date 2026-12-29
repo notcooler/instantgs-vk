@@ -27,7 +27,13 @@ add_dependencies(igs version)
 target_include_directories(igs PUBLIC ${ROOT}/src ${ROOT}/third_party src)
 target_compile_options(igs PUBLIC -fwasm-exceptions PRIVATE -Wall)
 target_link_options(igs PUBLIC -fwasm-exceptions -sJSPI -sMODULARIZE -sEXPORT_ES6 -sINVOKE_RUN=0 -sENVIRONMENT=web,worker,node
-  -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=4MB -sEXPORTED_RUNTIME_METHODS=callMain,ENV,FS,HEAPU8)
+  -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=4MB -sEXPORTED_RUNTIME_METHODS=callMain,ENV,FS,HEAPU8,NODEFS,WORKERFS
+  -lnodefs.js -lworkerfs.js)
+
+# The command-line program, for tests and measurements.
+file(GLOB CLI_SOURCES CONFIGURE_DEPENDS ${ROOT}/src/cli/*.cpp)
+add_executable(instantgs ${CLI_SOURCES})
+target_link_libraries(instantgs PRIVATE igs)
 
 file(GLOB TESTS CONFIGURE_DEPENDS ${ROOT}/tests/*.cpp)
 foreach(t ${TESTS})
