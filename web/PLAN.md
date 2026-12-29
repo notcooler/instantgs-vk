@@ -1,6 +1,6 @@
 # Web version: plan
 
-Status: phase 0 is done, phase 1 is next. Written 2026-12-29 against v0.1.1.
+Status: phases 0 to 2 are done, phase 3 is next. Written 2026-12-29 against v0.1.1.
 
 ## Goal
 
@@ -134,7 +134,9 @@ emcmake cmake -S web -B web/build -G Ninja && ninja -C web/build
 cd web && npm ci --ignore-scripts && npm run check && npm test && npm run test:chrome
 ```
 
-### 1. Shaders (four agents in parallel)
+### 1. Shaders (four agents in parallel): done
+
+All 11 test programs pass in Node and Chrome.
 
 Each owns its shader folders and nothing else. Changes to `common/` or the Context go through the lead. Read
 `web/shaders/README.md` first; `web/shaders/core` shows the style. Add finished tests to `READY` in `web/tests/run.ts`.
@@ -150,7 +152,11 @@ Known in advance: B's `optim/step` fits only if `#if` leaves out the buffers a v
 
 A is the hardest and decides the speed, so it starts with forward, then backward.
 
-### 2. Full training, then the speed gate (one agent)
+### 2. Full training, then the speed gate: passed
+
+Truck in Chrome 159 (`bench`, packed, one run): **15.4 s**, 25.40 dB, 942,486 Gaussians, 2.4 GiB. Native the same day:
+12.6 s. GPU time by stage in seconds, Chrome / native: backward 7.3 / 5.1, tile sort 1.8 / 1.7, blend 1.7 / 1.5, Adam
+1.3 / 1.4. Backward is the first place to look for more speed.
 
 * `bench --check_only` and the built-in scene run in Chrome.
 * Truck runs from a folder, with time per stage next to the native numbers.

@@ -111,6 +111,10 @@ export class Gpu {
     this.#completed = 0;
   }
 
+  /** For drawing results on a canvas, see present.ts. */
+  get device() { return this.#device; }
+  buffer(id: number) { return this.#gpuBuffer(id); }
+
   // ---- buffers ----
 
   #usage() {

@@ -27,17 +27,27 @@ add_dependencies(igs version)
 target_include_directories(igs PUBLIC ${ROOT}/src ${ROOT}/third_party src)
 target_compile_options(igs PUBLIC -fwasm-exceptions PRIVATE -Wall)
 target_link_options(igs PUBLIC -fwasm-exceptions -sJSPI -sMODULARIZE -sEXPORT_ES6 -sINVOKE_RUN=0 -sENVIRONMENT=web,worker,node
-  -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=4MB -sEXPORTED_RUNTIME_METHODS=callMain,ENV,FS,HEAPU8,NODEFS,WORKERFS
+  -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=4MB
   -lnodefs.js -lworkerfs.js)
+set(PROGRAM_OPTIONS -sEXPORTED_RUNTIME_METHODS=callMain,ENV,FS,HEAPU8,NODEFS,WORKERFS)
 
 # The command-line program, for tests and measurements.
 file(GLOB CLI_SOURCES CONFIGURE_DEPENDS ${ROOT}/src/cli/*.cpp)
 add_executable(instantgs ${CLI_SOURCES})
 target_link_libraries(instantgs PRIVATE igs)
+target_link_options(instantgs PRIVATE ${PROGRAM_OPTIONS})
+
+# The module behind the page.
+file(GLOB APP_SOURCES CONFIGURE_DEPENDS src/app*.cpp)
+add_executable(app ${APP_SOURCES} ${ROOT}/src/cli/session.cpp)
+target_link_libraries(app PRIVATE igs)
+target_link_options(app PRIVATE --no-entry
+  -sJSPI_EXPORTS=appOpen,appScene,appTrain,appRender,appSave -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8,WORKERFS)
 
 file(GLOB TESTS CONFIGURE_DEPENDS ${ROOT}/tests/*.cpp)
 foreach(t ${TESTS})
   get_filename_component(n ${t} NAME_WE)
   add_executable(${n} ${t})
   target_link_libraries(${n} PRIVATE igs)
+  target_link_options(${n} PRIVATE ${PROGRAM_OPTIONS})
 endforeach()

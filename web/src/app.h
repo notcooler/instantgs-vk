@@ -1,0 +1,38 @@
+// The C++ behind the page. The worker (web/app/worker.ts) calls the app* functions one at a time and passes a host
+// object as Module.app: event(json) for messages, view(pointer) for the camera, present(buffer, width, height).
+#pragma once
+#include <memory>
+#include <string>
+#include "core/gpu.h"
+#include "data/dataset.h"
+#include "raster/raster.h"
+#include "train/trainer.h"
+
+namespace igs {
+
+// Draws a model for the page's camera. At most one frame is under way, and nothing waits for it.
+class LiveView {
+public:
+  explicit LiveView(Context& ctx) : ctx(ctx), raster(ctx), gate(ctx.buffer(sizeof(Gate), Mem::Readback)) {}
+  // Draws if the page wants a picture (its camera moved or the last one is old). False if it did not.
+  bool draw(const Model& model, int sh_degree, const TrainOptions& opt, double extent);
+
+private:
+  Context& ctx;
+  Rasterizer raster;
+  Buffer gate;
+  uint64_t frame = 0;  // submission of the last picture, 0: none is under way
+};
+
+struct App {
+  std::unique_ptr<Context> ctx;
+  TrainOptions opt;
+  SceneInfo scene;
+  Model model;           // the result of the last training
+  int sh_degree = 0;
+  std::unique_ptr<LiveView> view;
+};
+extern App app;
+
+void sendEvent(const std::string& json);  // to the page, see FromWorker in web/app/protocol.ts
+}  // namespace igs

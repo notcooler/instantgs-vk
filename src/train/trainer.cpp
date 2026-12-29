@@ -39,7 +39,7 @@ struct Pending { uint64_t value; int slot; };
 
 TrainResult trainModel(Context& ctx, Model& model, const TrainOptions& opt, const PointCloud& points, double extent,
                        std::vector<TrainView> views, PyRandom& rng,
-                       const std::function<void(int)>& progress) {
+                       const std::function<bool(const TrainStep&)>& after_step) {
   TrainResult result;
   const CompiledSchedule schedule = compileSchedule(opt, extent);
   const int iterations = opt.iterations;
@@ -197,7 +197,11 @@ TrainResult trainModel(Context& ctx, Model& model, const TrainOptions& opt, cons
       if (i == schedule.structure_stats_until)
         for (auto& level : targets) for (auto& t : level) t.structure = Buffer{};
     }
-    if (i % 100 == 0 && progress) progress(i);
+    if (after_step && !after_step({i, schedule.settings[i].sh_degree})) {
+      check(true);  // steps after an overflow changed nothing, so there is nothing to repeat
+      result.stopped = true;
+      break;
+    }
   }
   ctx.run([&](Cmd& cmd) { optimizer.finishEma(cmd, model); });
   result.train_seconds = secondsSince(start);

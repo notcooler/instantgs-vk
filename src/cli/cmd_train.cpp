@@ -40,7 +40,7 @@ void trainScene(Context& ctx, TrainOptions opt) {
   ctx.zone_ms.clear();
   ProgressBar bar(opt.iterations - 1, "Training progress", opt.quiet);
   const TrainResult r = trainModel(ctx, model, opt, scene.points, scene.radius, std::move(views), rng,
-                                   [&](int i) { bar.set(i); });
+                                   [&](const TrainStep& s) { if (s.iteration % 100 == 0) bar.set(s.iteration); return true; });
   bar.close();
   const std::string method = "ours_" + std::to_string(opt.iterations);
   if (!opt.quiet) {
