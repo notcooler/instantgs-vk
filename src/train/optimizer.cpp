@@ -138,7 +138,8 @@ void Optimizer::step(Cmd& cmd, int iteration, Model& model, const RasterFrame& f
     s.ema_last = iteration;
   }
   dispatchElements(cmd, "optim/step", p, model.count, 128,
-                   packedSpec(model.packed, {views, uint32_t(in.sh_degree)}));
+                   packedSpec(model.packed, {views, uint32_t(in.sh_degree), p.collect_stats, p.ema,
+                                             uint32_t(p.entropy_weight != 0)}));  // the last three: WebGPU only
 }
 
 void Optimizer::startEma(Cmd& cmd, int iteration, Model& model) {
