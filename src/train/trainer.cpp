@@ -1,6 +1,7 @@
 #include "train/trainer.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <deque>
 #include <map>
 #include <optional>
@@ -10,6 +11,7 @@
 #include "train/init.h"
 #include "train/loss.h"
 #include "train/optimizer.h"
+#include "train/packed.h"
 #include "train/stats.h"
 
 namespace igs {
@@ -35,35 +37,50 @@ Buffer uploadTarget(Context& ctx, const Image& image) {
 
 struct Pending { uint64_t value; int slot; };
 
+// The images of every step, and the (resolution, view) pairs that they need.
+struct DrawPlan {
+  std::vector<std::vector<int>> batches;
+  std::vector<std::vector<char>> used, need_map;
+};
+// views: anything with a width and a height.
+template <class Views>
+DrawPlan planDraws(const Views& views, const CompiledSchedule& schedule, int iterations, PyRandom& rng) {
+  std::map<std::pair<int, int>, int> shape_ids;
+  std::vector<int> shapes;
+  for (auto& v : views)
+    shapes.push_back(shape_ids.try_emplace({v.height, v.width}, int(shape_ids.size())).first->second);
+  DrawPlan p;
+  p.batches = sampleCameraBatches(shapes, schedule, iterations, rng);
+  p.used.assign(schedule.resolution_schedule.size() + 1, std::vector<char>(views.size(), 0));
+  p.need_map = p.used;
+  for (int i = 1; i < iterations; ++i) {
+    const auto& s = schedule.settings[i];
+    for (int row : p.batches[i]) {
+      p.used[s.resolution_index][row] = 1;
+      if (s.collect_frequency_stats) p.need_map[s.resolution_index][row] = 1;
+    }
+  }
+  return p;
+}
+
 }  // namespace
 
 TrainResult trainModel(Context& ctx, Model& model, const TrainOptions& opt, const PointCloud& points, double extent,
-                       std::vector<TrainView> views, PyRandom& rng,
+                       const std::vector<TrainView>& views, const PhotoSource& photo, PyRandom& rng,
                        const std::function<bool(const TrainStep&)>& after_step) {
   TrainResult result;
   const CompiledSchedule schedule = compileSchedule(opt, extent);
   const int iterations = opt.iterations;
 
-  std::map<std::pair<int, int>, int> shape_ids;
-  std::vector<int> shapes;
-  for (auto& v : views)
-    shapes.push_back(shape_ids.try_emplace({v.image.height, v.image.width}, int(shape_ids.size())).first->second);
-  const auto batches = sampleCameraBatches(shapes, schedule, iterations, rng);
-
   // Only the (resolution, view) pairs that the plan draws are kept.
-  const size_t levels = schedule.resolution_schedule.size() + 1;
-  std::vector<std::vector<char>> used(levels, std::vector<char>(views.size(), 0)), need_map = used;
-  for (int i = 1; i < iterations; ++i) {
-    const auto& s = schedule.settings[i];
-    for (int row : batches[i]) {
-      used[s.resolution_index][row] = 1;
-      if (s.collect_frequency_stats) need_map[s.resolution_index][row] = 1;
-    }
-  }
+  const auto [batches, used, need_map] = planDraws(views, schedule, iterations, rng);
+  const size_t levels = used.size();
   std::vector<std::vector<Target>> targets(levels);
   for (auto& t : targets) t.resize(views.size());
   for (size_t row = 0; row < views.size(); ++row) {
-    Image image = std::move(views[row].image);
+    const Image image = photo(row);
+    if (image.width != views[row].width || image.height != views[row].height)
+      throw std::runtime_error(views[row].info.image_path + ": the image has another size than its file header says");
     Buffer full = uploadTarget(ctx, image);
     for (size_t level = 1; level < levels; ++level) {
       if (!used[level][row]) continue;
@@ -209,6 +226,38 @@ TrainResult trainModel(Context& ctx, Model& model, const TrainOptions& opt, cons
   model.adam = {};
   model.stats = {};
   return result;
+}
+
+uint64_t estimatePeakBytes(const TrainOptions& opt, size_t points, const std::vector<ImageSize>& images) {
+  if (images.empty()) return 0;
+  const CompiledSchedule schedule = compileSchedule(opt, 1);
+  PyRandom rng(opt.seed);
+  const DrawPlan plan = planDraws(images, schedule, opt.iterations, rng);
+  double full = 0, downscaled = 0, largest = 0, mean = 0;
+  for (size_t row = 0; row < images.size(); ++row) {
+    const double pixels = double(images[row].width) * images[row].height;
+    largest = std::max(largest, pixels);
+    mean += pixels / double(images.size());
+    for (size_t level = 0; level < plan.used.size(); ++level) {
+      const double scale = level ? schedule.resolution_schedule[level - 1].first : 1;
+      const double bytes = pixels / (scale * scale) * (4 * plan.used[level][row] + 2 * plan.need_map[level][row]);
+      (level ? downscaled : full) += bytes;
+    }
+  }
+  const int views = std::min(int(images.size()), *std::max_element(opt.batch_sizes.begin(), opt.batch_sizes.end()));
+  const double capacity = double(initialCapacity(points, opt)), at_start = 1.4 * double(points);
+  const double grown = std::max(1300 * std::sqrt(mean), at_start);
+  const bool packed = opt.precision == "packed" && canPack(opt.adam_beta1, opt.adam_beta2);
+  // See Rasterizer::reserve; the last term is the scratch memory of densification and the EMA.
+  const auto drawing = [&](double gaussians) {
+    const double splats = gaussians * 1.125 * views, pixels = largest * views;
+    const double pairs = std::max({3 * splats, 4 * pixels, double(1 << 20)});
+    return splats * 125 + pixels * 28 + pairs * 16 + gaussians * (96 + 16);
+  };
+  // The downscaled targets are released when training turns to full size; the Gaussians still increase after that.
+  const double peak = std::max(drawing(grown), downscaled + drawing(std::max(0.75 * grown, at_start)));
+  const double rows = std::max(capacity, grown) * (double(trainingRowBytes(packed, usesProbes(opt))) + 8);
+  return uint64_t(rows + full + peak);
 }
 
 }  // namespace igs

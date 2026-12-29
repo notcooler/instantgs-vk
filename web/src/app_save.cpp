@@ -12,6 +12,7 @@ namespace {
 struct Scoring {
   std::vector<int> cameras;
   std::unique_ptr<ViewScorer> scorer;
+  std::unique_ptr<PhotoReader> photos;
   double psnr = 0, ssim = 0;  // sums
 };
 std::unique_ptr<Scoring> scoring;
@@ -42,19 +43,23 @@ EMSCRIPTEN_KEEPALIVE int appSave(int standard) {
 // One per call, so that the page can draw, save or train again in between. 0: more to do, 1: error, 2: finished.
 EMSCRIPTEN_KEEPALIVE int appScore(int index) {
   bool more = false;
+  const SceneInfo& scene = app.scene.info;
   const int result = guarded([&] {
     if (index == 0) {
       stopScoring();
-      if (!app.model.count || !app.opt.eval || app.scene.test.empty()) return;
+      if (!app.model.count || !app.opt.eval || scene.test.empty()) return;
       scoring = std::make_unique<Scoring>();
-      scoring->cameras = app.scene.test;
+      scoring->cameras = scene.test;
       std::sort(scoring->cameras.begin(), scoring->cameras.end(),
-                [](int a, int b) { return app.scene.cameras[a].name < app.scene.cameras[b].name; });
-      scoring->scorer = std::make_unique<ViewScorer>(*app.ctx, app.model, app.opt, app.scene.radius, true, true);
+                [&](int a, int b) { return scene.cameras[a].name < scene.cameras[b].name; });
+      scoring->scorer = std::make_unique<ViewScorer>(*app.ctx, app.model, app.opt, scene.radius, true, true);
+      scoring->photos = std::make_unique<PhotoReader>(app.scene, scoring->cameras, app.opt.resolution);
     }
     if (!scoring) return;
     Scoring& s = *scoring;
-    const auto mean = s.scorer->run(app.scene, {s.cameras.at(index)}, "", true).means();
+    std::vector<Image> photo;
+    try { photo.push_back(s.photos->next()); } catch (const LoadingStopped&) { return; }  // the user pressed stop
+    const auto mean = s.scorer->run(scene, {s.cameras.at(index)}, "", true, &photo).means();
     s.psnr += mean.at("PSNR");
     s.ssim += mean.at("SSIM");
     const int done = index + 1, total = int(s.cameras.size());

@@ -7,7 +7,7 @@ namespace igs {
 struct SyntheticScene {
   SceneInfo scene;             // image paths are empty; every 8th camera is held out
   std::vector<TrainView> train;
-  std::vector<Image> test;     // images of scene.test
+  std::vector<Image> train_images, test;  // of scene.train and scene.test
 };
 SyntheticScene makeSyntheticScene(Context& ctx, int gaussians, int views, int width, int height);
 HostModel randomModel(int gaussians, uint32_t seed);  // unstructured, all SH bands, for renderer checks

@@ -97,6 +97,19 @@ void appendBoxFaces(Initial& g, const std::vector<float>& points) {
 
 }  // namespace
 
+static uint64_t roundCapacity(uint64_t v) { return (v + 127) & ~uint64_t(127); }
+
+uint64_t initialCapacity(size_t n, const TrainOptions& opt) {
+  return roundCapacity(std::max<uint64_t>(uint64_t(std::max(opt.initial_capacity, 0)), (3 * uint64_t(n) + 1) / 2));
+}
+
+bool usesProbes(const TrainOptions& opt) {
+  const int interval = opt.structure_densification_interval;
+  const int first_structure = std::max(1, opt.densify_from_iter / interval + 1) * interval;
+  const bool structure = first_structure < std::min(opt.densify_until_iter, opt.iterations);
+  return structure && opt.probe_split_ratio_threshold > 0.0;
+}
+
 void initGaussians(Context& ctx, Model& model, const PointCloud& pcd, const TrainOptions& opt) {
   const size_t n = pcd.size();
   if (n < 4) throw std::runtime_error("point count must be at least 4, got " + std::to_string(n));
@@ -117,16 +130,11 @@ void initGaussians(Context& ctx, Model& model, const PointCloud& pcd, const Trai
   }
   if (!opt.no_sample_bbox_faces) appendBoxFaces(g, pcd.xyz);
 
-  const auto round = [](uint64_t v) { return (v + 127) & ~uint64_t(127); };
   const uint64_t live = g.opacity.size();
-  uint64_t capacity = round(std::max<uint64_t>(uint64_t(std::max(opt.initial_capacity, 0)), (3 * uint64_t(n) + 1) / 2));
-  if (live > capacity) capacity = round(std::max(capacity + capacity / 2, live));
-
-  const int interval = opt.structure_densification_interval;
-  const int first_structure = std::max(1, opt.densify_from_iter / interval + 1) * interval;
-  const bool structure = first_structure < std::min(opt.densify_until_iter, opt.iterations);
+  uint64_t capacity = initialCapacity(n, opt);
+  if (live > capacity) capacity = roundCapacity(std::max(capacity + capacity / 2, live));
   model.packed = opt.precision == "packed" && canPack(opt.adam_beta1, opt.adam_beta2);
-  model.probes = structure && opt.probe_split_ratio_threshold > 0.0;
+  model.probes = usesProbes(opt);
   allocateModel(ctx, model, uint32_t(capacity), true);
   model.count = uint32_t(live);
   model.probe_slots = model.probes ? model.count : 0;

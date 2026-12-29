@@ -125,8 +125,8 @@ SyntheticScene makeSyntheticScene(Context& ctx, int gaussians, int views, int wi
     in.cameras = {gpuCamera(scene.cameras[v], width, height)};
     in.extent = float(scene.radius);
     Image image{width, height, raster.renderRgb8(in)};
-    if (v % 8) out.train.push_back({scene.cameras[v], std::move(image)});
-    else out.test.push_back(std::move(image));
+    if (v % 8) out.train.push_back({scene.cameras[v], width, height});
+    (v % 8 ? out.train_images : out.test).push_back(std::move(image));
   }
   return out;
 }

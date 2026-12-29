@@ -9,6 +9,7 @@
 #include "data/dataset.h"
 #include "data/json.h"
 #include "data/schedule.h"
+#include "train/trainer.h"
 using namespace igs;
 
 static int failures = 0;
@@ -167,6 +168,37 @@ static int selfTest() {
   }
   CHECK(lens_error < 0.51);
 
+  // The sizes that training relies on before it has decoded anything, and images one at a time.
+  CHECK(readImageSize(dir + "/ramp.png").width == 200 && readImageSize(dir + "/ramp.png").height == 120);
+  for (int r : {1, 2, 4, 8, -1, 50}) {
+    const ImageSize size = targetSize({200, 120}, r);
+    const Image m = loadImage(dir + "/ramp.png", r);
+    CHECK(m.width == size.width && m.height == size.height && m.rgb.size() == size_t(size.width) * size.height * 3);
+  }
+  CHECK(targetSize({3200, 1001}, -1).width == 1600 && targetSize({3200, 1001}, -1).height == 500);
+  SceneInfo files;
+  std::vector<int> order;
+  for (int i = 0; i < 100; ++i) {
+    CameraInfo c;
+    c.image_path = dir + (i % 3 ? "/ramp.png" : "/a.png");
+    if (i % 3 == 1) c.lens = lens;
+    files.cameras.push_back(c);
+    order.insert(order.begin(), i);
+  }
+  const auto expected = loadImages(files, order, 2);
+  ImageStream stream(files, order, 2);
+  for (auto& image : expected) CHECK(stream.next().rgb == image.rgb);
+  uint32_t hash = 2166136261u;  // the browser must decode, undistort and resize to the same bytes
+  for (uint8_t c : expected[2].rgb) hash = (hash ^ c) * 16777619u;
+  CHECK(expected[2].width == 100 && hash == 3835015076u);
+  std::ofstream(dir + "/broken.png", std::ios::binary) << readTextFile(dir + "/ramp.png").substr(0, 300);
+  files.cameras[order[5]].image_path = dir + "/broken.png";
+  ImageStream broken(files, order, 2);  // and dropped half-way
+  std::string reason;
+  for (int i = 0; i < 6; ++i)
+    try { broken.next(); } catch (const std::exception& e) { reason = i == 5 ? e.what() : ""; }
+  CHECK(reason.starts_with(dir + "/broken.png: cannot decode image"));
+
   if (!getenv("INSTANTGS_TEST_NO_GPU")) {  // set on build machines without a Vulkan driver
     Context ctx;
     Model model;
@@ -212,8 +244,20 @@ int main(int argc, char** argv) {
       for (float v : g.campos) printf(" %.9g", v);
       printf(" %.9g %.9g\n", g.tan_fovx, g.tan_fovy);
     }
-  } else if (a[0] == "image") {  // image <path> <resolution> <raw out>
-    const Image m = loadImage(a[1], atoi(a[2].c_str()));
+  } else if (a[0] == "estimate") {  // estimate <points> <views> <width> <height> <options...>
+    const auto n = [&](int i) { return atoi(a[i].c_str()); };
+    const auto o = parseTrainArgs({a.begin() + 5, a.end()})[0];
+    const std::vector<ImageSize> sizes(n(2), targetSize({n(3), n(4)}, o.resolution));
+    printf("%llu\n", (unsigned long long)estimatePeakBytes(o, n(1), sizes));
+  } else if (a[0] == "image") {  // image <path> <resolution> <raw out> [fx fy cx cy k1 k2 p1 p2 width height zoom]
+    Lens l;
+    l.active = a.size() > 4;
+    double* fields[] = {&l.fx, &l.fy, &l.cx, &l.cy, &l.k1, &l.k2, &l.p1, &l.p2};
+    if (l.active) {
+      for (int i = 0; i < 8; ++i) *fields[i] = atof(a[4 + i].c_str());
+      l.width = atoi(a[12].c_str()); l.height = atoi(a[13].c_str()); l.zoom = atof(a[14].c_str());
+    }
+    const Image m = loadImage(a[1], atoi(a[2].c_str()), l);
     printf("%d %d\n", m.width, m.height);
     std::ofstream(a[3], std::ios::binary)
         .write(reinterpret_cast<const char*>(m.rgb.data()), std::streamsize(m.rgb.size()));

@@ -2,6 +2,7 @@
 import factory from '../build/app.js';
 import { Gpu } from '../src/gpu.ts';
 import { Presenter } from '../src/present.ts';
+import { PhotoLoader } from './decode.ts';
 import { Output } from './output.ts';
 import type { FromWorker, ToWorker, View } from './protocol.ts';
 
@@ -19,6 +20,7 @@ const gpu = new Gpu(sources, () => module.HEAPU8);
 const host = {
   event: (json: string) => send(JSON.parse(json)),
   stopping: () => stopping,
+  photos: new PhotoLoader(() => module),
   view(at: number) {
     if (!view || !(moved || (training && performance.now() - drawn > MAX_AGE))) return false;
     moved = false;
@@ -53,6 +55,7 @@ function renderSoon() {
 /** Scores the held-out photos after training, one per job, so that other jobs need not wait for all of them. */
 function score(id: number, photo = 0) {
   run(async () => {
+    if (id === scoring && !photo) stopping = false;  // it may have been set to end the training
     if (id === scoring && await call('appScore', ['number'], [photo]) === 0) score(id, photo + 1);
   });
 }
@@ -77,8 +80,8 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       break;
     case 'train': {
       const id = ++scoring;
+      stopping = false;
       run(async () => {
-        stopping = false;
         training = true;
         const failed = await call('appTrain', ['string'], [data.options.join('\n')]);
         training = false;
@@ -88,7 +91,10 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       });
       break;
     }
-    case 'stop': stopping = true; break;
+    case 'stop':
+      stopping = true;
+      host.photos.close();
+      break;
     case 'view':
       view = data.view;
       moved = true;

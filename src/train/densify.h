@@ -15,6 +15,8 @@ public:
   struct Impl;
   std::unique_ptr<Impl> impl;
 };
+// Bytes per Gaussian of capacity while training: everything allocateModel allocates, and the densifier's spare rows.
+uint64_t trainingRowBytes(bool packed, bool probes);
 // Allocates every buffer of `model` for `capacity` Gaussians, zeroing Adam and statistics as upstream.
 void allocateModel(Context& ctx, Model& model, uint32_t capacity, bool training);
 }

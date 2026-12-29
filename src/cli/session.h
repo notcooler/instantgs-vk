@@ -3,6 +3,7 @@
 #include "data/dataset.h"
 #include "train/trainer.h"
 namespace igs {
-// Decodes the images of the given cameras into training views, in that order.
-std::vector<TrainView> loadTrainViews(const SceneInfo& scene, const std::vector<int>& cameras, int resolution);
+// Training views of the given cameras, in that order; files: the sizes of their image files.
+std::vector<TrainView> trainViews(const SceneInfo& scene, const std::vector<int>& cameras,
+                                  const std::vector<ImageSize>& files, int resolution);
 }

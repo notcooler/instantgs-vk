@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 #include "data/schedule.h"
@@ -34,6 +36,7 @@ struct CameraInfo {
   std::array<double, 3> T{};
 };
 
+struct ImageSize { int width = 0, height = 0; };
 struct Image { int width = 0, height = 0; std::vector<uint8_t> rgb; };  // tightly packed RGB8
 
 struct SceneInfo {
@@ -46,10 +49,26 @@ struct SceneInfo {
 
 SceneInfo readColmapScene(const std::string& path, const std::string& images, bool eval, bool need_points);
 GpuCamera gpuCamera(const CameraInfo& info, int width, int height);
-// Decodes JPEG/PNG and resizes as upstream utils/image_prefetch.py (same target size rule and PIL resampling filter).
+// Size that an image file of the given size is trained at, by the rule of upstream utils/image_prefetch.py.
+ImageSize targetSize(ImageSize file, int resolution);
+ImageSize readImageSize(const std::string& path);  // from the head of the file
+std::vector<ImageSize> readImageSizes(const SceneInfo& s, const std::vector<int>& cameras);
+// Decodes JPEG/PNG, undistorts and resizes to targetSize with PIL's resampling filter, as upstream. name is for errors.
+Image decodeImage(std::span<const uint8_t> file, const std::string& name, int resolution, const Lens& lens = {});
 Image loadImage(const std::string& path, int resolution, const Lens& lens = {});
 std::vector<Image> loadImages(const std::vector<std::string>& paths, int resolution);  // thread pool
 std::vector<Image> loadImages(const SceneInfo& s, const std::vector<int>& cameras, int resolution);  // undistorted
+
+// The same images one after the other: decoded on all cores, at most twice as many ahead as there are cores.
+class ImageStream {
+public:
+  ImageStream(const SceneInfo& scene, std::vector<int> cameras, int resolution);  // keeps a reference to the scene
+  ~ImageStream();
+  Image next();                    // throws here if that image is broken
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl;
+};
 void writePng(const std::string& path, int width, int height, const uint8_t* rgb);
 
 // Host copy of a trained model.

@@ -17,10 +17,9 @@ export function watchWorker(page: Page) {
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
         this.addEventListener('message', ({ data }) => {
-          if (!['ready', 'trained'].includes(data?.type)) return;
-          w.trainer = this;  // the page may have other workers
+          if (data?.type === 'ready') w.trainer ??= this;  // the first; tests start others
+          if (this === w.trainer) w.heard.push(data);
         });
-        this.addEventListener('message', ({ data }) => { if (data?.type) w.heard.push(data); });
       }
     };
   });
@@ -65,6 +64,13 @@ export async function checkOutput(page: Page, check: Check, scene: string, nativ
     w.heard.length = 0;
     w.trainer.postMessage(m);
   }, message);
+
+  await send({ type: 'train', options: OPTIONS });
+  await page.evaluate(() => (window as any).trainer.postMessage({ type: 'stop' }));
+  const { gaussians } = await until('trained', 10);
+  await send({ type: 'save', format: 'standard' });
+  const none = await until('error', 10).then(m => m.message, String);
+  check('without a model there is nothing to save or score', gaussians === 0 && /no trained model/.test(none), none);
 
   await send({ type: 'train', options: OPTIONS });
   await until('trained', 60);
