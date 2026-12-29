@@ -57,6 +57,16 @@ npm run build
 The page is then in `web/dist`. While working on it, `npx vite` serves the sources; run `ninja` again after changes to
 the C++. The version comes from the git tag, as in the native program.
 
+## npm package
+
+`npm run build:package` makes `dist-package/`, the package `instantgs-web`: the same trainer with a small typed API for
+other sites ([its README](package/README.md)). Until it is on the npm registry, pack it and install the file:
+
+```bash
+npm pack ./dist-package
+npm install ./instantgs-web-<version>.tgz
+```
+
 ## Test
 
 In `web`, after the build:
@@ -66,6 +76,7 @@ In `web`, after the build:
 | `npm run check` | types, and that every compute shader has a WebGPU version or a listed reason |
 | `npm test` | the WebGPU layer and the C++ tests, in Node |
 | `npm run test:chrome` | the C++ tests in the installed Chrome |
+| `node tests/package.test.ts SCENE` | installs the built package in a new project and trains with it |
 | `node tests/app.test.ts SCENE` | uses the page like a person, with a COLMAP folder |
 
 `app.test.ts` also takes `--url URL` for a page that is already served, and `--native PROGRAM` to compare saved models

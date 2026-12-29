@@ -2,7 +2,7 @@
 // on as they are.
 
 /** A file of the chosen folder. path is relative to the scene root: "sparse/0/images.bin", "images/a/b.jpg". */
-export interface SceneFile { path: string; file: File }
+export interface SceneFile { path: string; file: Blob }
 
 /** A camera of the page: view is column-major world to camera with +z forward and y down (COLMAP). */
 export interface View {
@@ -41,4 +41,5 @@ export type FromWorker =
   | { type: 'saved'; name: string; data: Blob }
   | { type: 'written'; name: string; bytes: number }           // saved into the file that the page passed
   | { type: 'error'; message: string }
+  | { type: 'finished'; job: 'canvas' | 'scene' | 'train' | 'save' }  // after its other messages, also after an error
   | { type: 'log'; line: string };

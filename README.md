@@ -176,7 +176,8 @@ measured on other hardware and is not claimed here. The nine Mip-NeRF 360 scenes
 
 `web/` holds a version for Chrome and Edge: open a COLMAP folder, watch it train on your own GPU, download the PLY. The
 photos stay on the computer. It is the same C++ as WebAssembly with the shaders rewritten for WebGPU. How to build and
-host it: [web/README.md](web/README.md).
+host it: [web/README.md](web/README.md). To use it in a page of your own there is an npm package,
+[instantgs-web](web/package/README.md); it is not on the npm registry yet, but `npm run build:package` makes it.
 
 Measured on the same RX 6600 with Chrome 159 and a still live view, against this program with the same options
 (`--compact_box_mult 0.7 --lambda_dssim 1`, full size, so Deep Blending differs from the table above):

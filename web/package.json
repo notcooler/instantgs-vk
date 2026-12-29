@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "build": "vite build",
+    "build:package": "vite build --config vite.package.config.ts && tsc -p tsconfig.package.json && node package/finish.ts",
     "check": "tsc -p . && node tests/twins.ts",
     "test": "node tests/gpu.test.ts && node --experimental-wasm-jspi tests/run.ts",
     "test:chrome": "node tests/run.ts --chrome"

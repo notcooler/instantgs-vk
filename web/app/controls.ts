@@ -27,32 +27,38 @@ export class Controls {
   #fast = false;                     // shift is down
   #last = 0;
 
+  #listening = new AbortController();
+
+  /** Stops listening. */
+  dispose() { this.#listening.abort(); this.#keys.clear(); }
+
   /** moved: the user changed the camera. picked: they chose a new pivot. */
   constructor(element: HTMLElement, moved: () => void, picked: () => void) {
     this.#element = element;
     this.#moved = moved;
     this.#picked = picked;
+    const { signal } = this.#listening;
     element.addEventListener('pointerdown', e => {
       if (!this.enabled) return;
       element.setPointerCapture(e.pointerId);
       this.#pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       element.classList.add('dragging');
-    });
-    element.addEventListener('pointermove', e => this.#drag(e));
+    }, { signal });
+    element.addEventListener('pointermove', e => this.#drag(e), { signal });
     for (const end of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
       element.addEventListener(end, e => {
         this.#pointers.delete(e.pointerId);
         if (!this.#pointers.size) element.classList.remove('dragging');
-      });
-    element.addEventListener('contextmenu', e => { if (this.enabled) e.preventDefault(); });
+      }, { signal });
+    element.addEventListener('contextmenu', e => { if (this.enabled) e.preventDefault(); }, { signal });
     element.addEventListener('wheel', e => {
       if (!this.enabled) return;
       e.preventDefault();
       const pixels = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1);
       this.#zoom(Math.exp(Math.max(-300, Math.min(300, pixels)) * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
       moved();
-    }, { passive: false });
-    element.addEventListener('dblclick', e => { if (this.enabled) this.#pick(e.clientX, e.clientY); });
+    }, { passive: false, signal });
+    element.addEventListener('dblclick', e => { if (this.enabled) this.#pick(e.clientX, e.clientY); }, { signal });
     addEventListener('keydown', e => {
       this.#fast = e.shiftKey;
       if (!this.enabled || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -64,9 +70,9 @@ export class Controls {
         requestAnimationFrame(now => this.#fly(now));
       }
       this.#keys.add(e.code);
-    });
-    addEventListener('keyup', e => { this.#fast = e.shiftKey; this.#keys.delete(e.code); });
-    addEventListener('blur', () => this.#keys.clear());
+    }, { signal });
+    addEventListener('keyup', e => { this.#fast = e.shiftKey; this.#keys.delete(e.code); }, { signal });
+    addEventListener('blur', () => this.#keys.clear(), { signal });
   }
 
   matrix() { return matrixOf(this.pose); }

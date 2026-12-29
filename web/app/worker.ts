@@ -50,9 +50,10 @@ async function openGpu() {
   if (await call('appOpen') === 0) presenter = new Presenter(gpu, canvas);
 }
 
-function run(job: () => Promise<unknown>) {
+function run(job: () => Promise<unknown>, name?: ToWorker['type'] & (FromWorker & { type: 'finished' })['job']) {
   // A driver reset takes the GPU away. The next thing that the page asks for starts with a new one.
-  jobs = jobs.then(async () => { if (gpu.lost) await openGpu(); }).then(job).then(() => {}, e => send({ type: 'error', message: String((e as Error)?.message ?? e) }));
+  jobs = jobs.then(async () => { if (gpu.lost) await openGpu(); }).then(job).then(() => {}, e => send({ type: 'error', message: String((e as Error)?.message ?? e) }))
+    .then(() => { if (name) send({ type: 'finished', job: name }); });
 }
 
 /** Draws the trained model when the camera moves; while training, C++ draws between steps. */
@@ -80,10 +81,10 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
         module = await factory({ gpu, app: host, print: log, printErr: log });
         canvas = data.canvas;
         await openGpu();
-      });
+      }, 'canvas');
       break;
     case 'scene':
-      run(async () => { mount(data.files); await call('appScene', ['string'], [data.options.join('\n')]); });
+      run(async () => { mount(data.files); await call('appScene', ['string'], [data.options.join('\n')]); }, 'scene');
       break;
     case 'train':
       stopping = false;
@@ -92,7 +93,7 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
         try { await call('appTrain', ['string'], [data.options.join('\n')]); } finally { training = false; }
         moved = true;
         renderSoon();
-      });
+      }, 'train');
       break;
     case 'stop':
       stopping = true;
@@ -109,6 +110,6 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
         const failed = await call('appSave', ['number'], [data.format === 'standard' ? 1 : 0]);
         const result = await output.close(!failed);
         if (result) send(result);
-      });
+      }, 'save');
   }
 };
