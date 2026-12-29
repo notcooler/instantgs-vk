@@ -27,7 +27,7 @@ struct ImageMetrics::Impl {
 
   explicit Impl(Context& c) : ctx(c) {}
 
-  void grow(Buffer& b, VkDeviceSize bytes, Mem mem = Mem::Device) {
+  void grow(Buffer& b, DeviceSize bytes, Mem mem = Mem::Device) {
     if (b.size < bytes) { b = {}; b = ctx.buffer(bytes, mem); }
   }
 
@@ -90,12 +90,8 @@ struct ImageMetrics::Impl {
   // Two feature buffers bounded by a share of device memory; larger images are scored in overlapping tiles whose
   // margins cover the network's receptive field, which gives the same result.
   size_t tilePixels() const {
-    VkDeviceSize heap = 0;
-    for (uint32_t i = 0; i < ctx.mem_props.memoryHeapCount; ++i)
-      if (ctx.mem_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-        heap = std::max(heap, ctx.mem_props.memoryHeaps[i].size);
-    VkDeviceSize budget = std::min<VkDeviceSize>(heap / 4, VkDeviceSize(3) << 30);
-    if (const char* e = getenv("INSTANTGS_LPIPS_BUDGET_MB")) budget = VkDeviceSize(std::max(1, atoi(e))) << 20;
+    DeviceSize budget = std::min<DeviceSize>(ctx.device_memory / 4, DeviceSize(3) << 30);
+    if (const char* e = getenv("INSTANTGS_LPIPS_BUDGET_MB")) budget = DeviceSize(std::max(1, atoi(e))) << 20;
     return size_t(budget / (2 * kFeatureBytes));
   }
 

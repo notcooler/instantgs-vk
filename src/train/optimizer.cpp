@@ -54,9 +54,9 @@ struct Optimizer::Impl {
   }
 
   void reserveEma(uint32_t capacity) {
-    if (ema_opacity.size >= VkDeviceSize(capacity) * 4 && ema_opacity) return;
-    ema_opacity = ctx.buffer(VkDeviceSize(capacity) * 4);
-    ema_scaling = ctx.buffer(VkDeviceSize(capacity) * 12);
+    if (ema_opacity.size >= DeviceSize(capacity) * 4 && ema_opacity) return;
+    ema_opacity = ctx.buffer(DeviceSize(capacity) * 4);
+    ema_scaling = ctx.buffer(DeviceSize(capacity) * 12);
   }
 
   void ema(Cmd& cmd, Model& m, const Buffer* gate, uint32_t mode, float weight) {

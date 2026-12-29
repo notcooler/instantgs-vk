@@ -1,0 +1,17 @@
+{
+  "name": "instantgs-web",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "node tests/gpu.test.ts && node --experimental-wasm-jspi tests/run.ts",
+    "test:chrome": "node tests/run.ts --chrome"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "webgpu": "0.6.2"
+  }
+}

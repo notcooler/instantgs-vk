@@ -5,7 +5,7 @@ namespace igs {
 
 namespace {
 constexpr uint32_t kScanBlock = 1024, kRadixBlock = 4096;
-constexpr VkDeviceSize kSlotBytes = 16;
+constexpr DeviceSize kSlotBytes = 16;
 enum Slot { kScan0, kScan1, kItems, kRadix, kSlots };
 struct ScanParams {
   Addr src, dst, prefix, total, count;
@@ -20,7 +20,7 @@ struct RadixParams {
 Addr countAddr(Cmd& cmd, Count n) { return n.addr ? n.addr : cmd.push(n.max); }
 }
 
-void Primitives::ensure(Buffer& b, VkDeviceSize bytes) {
+void Primitives::ensure(Buffer& b, DeviceSize bytes) {
   if (b.size < bytes) b = ctx.buffer(std::max(bytes, b.size + b.size / 2));
 }
 
@@ -45,8 +45,8 @@ void Primitives::scanImpl(Cmd& cmd, Addr in, Addr out, Count n, Addr total, uint
   const uint32_t n1 = groups(n.max, kScanBlock), n2 = groups(n1, kScanBlock);
   const Addr count = countAddr(cmd, n);
   ensure(args, kSlots * kSlotBytes);
-  ensure(sums, VkDeviceSize(n1 + n2 + 1) * 4);
-  const Addr s1 = sums.addr, s2 = sums.addr + VkDeviceSize(n1) * 4;
+  ensure(sums, DeviceSize(n1 + n2 + 1) * 4);
+  const Addr s1 = sums.addr, s2 = sums.addr + DeviceSize(n1) * 4;
   const uint32_t has_total = total != 0;
   cmd.barrier();
   if (n.addr && n1 > 1) {
@@ -79,7 +79,7 @@ void Primitives::scan(Cmd& cmd, Addr in, Addr out, Count n, Addr total) { scanIm
 
 void Primitives::compact(Cmd& cmd, Addr flags, Addr out, Count n, Addr out_count, bool inverted) {
   const uint32_t pred = inverted ? 2 : 1;
-  ensure(flag_index, VkDeviceSize(n.max) * 4);
+  ensure(flag_index, DeviceSize(n.max) * 4);
   ensure(args, kSlots * kSlotBytes);
   if (n.addr) {
     cmd.barrier();
@@ -95,7 +95,7 @@ bool Primitives::sort(Cmd& cmd, Addr keys, Addr keys_alt, Addr vals, Addr vals_a
                       uint32_t end_bit, uint32_t key_words) {
   const uint32_t blocks = groups(n.max, kRadixBlock);
   if (!blocks) return false;
-  ensure(hist, VkDeviceSize(blocks) * 256 * 4);
+  ensure(hist, DeviceSize(blocks) * 256 * 4);
   ensure(args, kSlots * kSlotBytes);
   const Addr count = countAddr(cmd, n);
   Count hist_count{blocks * 256};

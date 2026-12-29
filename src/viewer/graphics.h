@@ -1,5 +1,5 @@
 #pragma once
-#include "core/vk.h"
+#include "core/gpu.h"
 #include "viewer/camera.h"
 #include "viewer/model.h"
 

@@ -149,7 +149,7 @@ void initGaussians(Context& ctx, Model& model, const PointCloud& pcd, const Trai
 Buffer downscaleImage(Context& ctx, const Buffer& rgba8, int width, int height, float scale, int& out_w, int& out_h) {
   out_w = int(std::max(1.0, std::nearbyint(width / double(scale))));
   out_h = int(std::max(1.0, std::nearbyint(height / double(scale))));
-  Buffer out = ctx.buffer(VkDeviceSize(out_w) * out_h * 4);
+  Buffer out = ctx.buffer(DeviceSize(out_w) * out_h * 4);
   struct Params { Addr src, dst; int32_t in_w, in_h, out_w, out_h; float sx, sy; };
   ctx.run([&](Cmd& c) {
     c.dispatch("init/downscale", Params{rgba8, out, width, height, out_w, out_h, float(width) / float(out_w),

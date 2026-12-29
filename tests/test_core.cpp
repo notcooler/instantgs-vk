@@ -1,5 +1,5 @@
 #include <cstdio>
-#include "core/vk.h"
+#include "core/gpu.h"
 using namespace igs;
 int main() {
   Context c;
@@ -9,6 +9,6 @@ int main() {
   auto v = c.read<float>(b, 100);
   bool ok = true;
   for (int i = 0; i < 100; ++i) ok &= v[i] == 2.5f * i;
-  printf("core: %s (%s)\n", ok ? "ok" : "FAIL", c.props.deviceName);
+  printf("core: %s (%s)\n", ok ? "ok" : "FAIL", c.device_name.c_str());
   return !ok;
 }

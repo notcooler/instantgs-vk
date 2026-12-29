@@ -207,8 +207,8 @@ void FreqStats::update(Cmd& cmd, Model& model, const RasterFrame& frame, const R
   if (!n || !views) return;
   if (views > uint32_t(kMaxBatchViews) || maps.size() != views)
     throw std::logic_error("FreqStats::update: one structure tensor per view is required");
-  const VkDeviceSize list_bytes = 16 + VkDeviceSize(n) * 8;
-  if (m.list.size < list_bytes) m.list = m.ctx.buffer(std::max<VkDeviceSize>(list_bytes, 16 + model.capacity * 8ull));
+  const DeviceSize list_bytes = 16 + DeviceSize(n) * 8;
+  if (m.list.size < list_bytes) m.list = m.ctx.buffer(std::max<DeviceSize>(list_bytes, 16 + model.capacity * 8ull));
 
   FreqParams p{gate, model.stats.freq, model.stats.probe_count, model.stats.probe_lossgrad, model.stats.probe_slot,
                frame.visible, frame.cov2d_depth, frame.means_conic_opacity, model.g.opacity, model.g.scaling,

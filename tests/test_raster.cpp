@@ -438,7 +438,7 @@ void testOverflow(Context& ctx) {
 
 int main() {
   Context ctx;
-  printf("%s, float atomics: %d\n", ctx.props.deviceName, ctx.float_atomics);
+  printf("%s, float atomics: %d\n", ctx.device_name.c_str(), ctx.float_atomics);
   testForward(ctx, "small splats", 3000, -3.5f, 150, 101, 3, 1.0f, 3);
   testForward(ctx, "large splats", 300, -1.0f, 200, 133, 1, 1.0f, 2);
   testForward(ctx, "compact box", 2000, -2.8f, 160, 96, 2, 0.25f, 0);

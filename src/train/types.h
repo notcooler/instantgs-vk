@@ -1,6 +1,6 @@
 // Data shared by every GPU module. GLSL mirror: shaders/common/scene.glsl. Read docs/CONTRACT.md.
 #pragma once
-#include "core/vk.h"
+#include "core/gpu.h"
 
 namespace igs {
 

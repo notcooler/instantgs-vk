@@ -1,6 +1,6 @@
 # Web version: plan
 
-Status: proposal, nothing built yet. Written 2026-12-29 against v0.1.1.
+Status: phase 0 is done, phase 1 is next. Written 2026-12-29 against v0.1.1.
 
 ## Goal
 
@@ -21,7 +21,8 @@ itself. Other browser trainers exist (Brush, Frankensplat, splat.js); what this 
 
 ## What was measured first
 
-On this PC, in the desktop app's browser (Chromium 156), except the last row, which is the native binary.
+On this PC, in the desktop app's browser (Chromium 156), except the last row, which is the native binary. The limits
+were confirmed in regular Chrome 159.
 
 | Question | Result | Consequence |
 |---|---|---|
@@ -36,7 +37,8 @@ On this PC, in the desktop app's browser (Chromium 156), except the last row, wh
 | Native truck with only WebGPU's features (no subgroups, no float atomics) | 12.8 s, 25.40 dB (one run) | The portable shaders cost almost nothing; any slowdown comes from the browser layer |
 
 Not known yet, and the reason for the gate after phase 2: how much the browser's bounds checks, its clearing of
-workgroup memory and its Direct3D 12 path slow the heavy shaders.
+workgroup memory and its Direct3D 12 path slow the heavy shaders. The first sign is good: sorting 8 million pairs takes
+34.2 ms in Chrome and 32.3 ms natively (phase 0).
 
 ## Design
 
@@ -58,7 +60,7 @@ rejects.
 ```
 web/
   PLAN.md
-  src/        C++: WebGPU Context, exported functions
+  src/        WebGPU Context: gpu.ts, shader.ts and a thin context.cpp
   shaders/    WGSL, same names as shaders/
   app/        TypeScript page and workers
   tests/      runs the C++ tests in Node and in Chrome
@@ -69,14 +71,15 @@ small module with `src/data/image.cpp`, so photos are decoded, undistorted and r
 
 ### The WebGPU Context
 
-`src/core/vk.h` is split: `gpu.h` keeps the interface (`Buffer`, `Cmd`, `Context`, `Addr`) without Vulkan types, and
-`vk.h` and `web/src/` implement it. Code in `train/`, `raster/` and `data/` does not change for this.
+`src/core/gpu.h` is the interface (`Buffer`, `Cmd`, `Context`, `Addr`) without Vulkan types; `src/core/vk.*` and
+`web/src/context.*` implement it. Code in `train/`, `raster/` and `data/` does not change for this. On the web the work
+is done by `gpu.ts`, which Node and browsers run as it is; `shader.ts` assembles the WGSL.
 
 * **Pointers.** `Addr` holds a buffer number and a byte offset. Parameter structs already put all addresses first, so
   `dispatch` turns those into bindings and the rest into a uniform block.
-* **Interface line.** Each WGSL file starts with a list of its parameters, their types and read or write access. The
-  Context generates the binding declarations from it and checks the size against the C++ struct, so a mismatch is an
-  error with a name instead of garbage. The rasterizer's shared block has 28 addresses; a shader lists those it uses.
+* **Parameter block.** Each WGSL file repeats the C++ struct (format: `web/shaders/README.md`). Bindings are generated
+  for the buffers that the shader mentions, and the size is checked against the C++ struct, so a mismatch is an error
+  with a name instead of garbage.
 * **Offsets.** WebGPU bindings start at multiples of 256 bytes, but the C++ passes addresses such as `counters + 4`.
   Whole buffers are bound, and the offset goes into the uniform block.
 * **Same buffer twice.** WebGPU refuses a buffer that is bound for reading and for writing in one dispatch, even at
@@ -111,21 +114,30 @@ Photos are the large part, not the Gaussians: school at `-r 4` peaked at 5.1 GiB
 
 ## Phases
 
-### 0. Tools and foundation (one agent, everything else waits for it)
+### 0. Tools and foundation: done
 
-* Install Emscripten and the npm development packages (`webgpu` for Node, TypeScript, Vite, `playwright-core`).
-  **Needs the user's approval, with sizes, because they are downloads.** Nothing is shipped to users from them.
+* Emscripten 7.0.5 and the npm development packages (`webgpu` for Node, TypeScript, Vite, `playwright-core`). Nothing is
+  shipped to users from them.
 * Split `vk.h`; native build and all 11 test suites still pass.
 * WebAssembly build, WebGPU Context, the shader assembler, `common/` and `core/` shaders (530 lines).
 * A test runner: the C++ tests as WebAssembly in Node, and the same files in Chrome.
 
-**Done when** `test_core`, `test_primitives`, `test_packed` and `test_data` pass in both, and the limits in the table
-above are confirmed in regular Chrome, which was not connected when they were measured. If Node cannot run them (JSPI
-there needs a flag, not tried), Chrome alone is the runner.
+**Result:** `test_core`, `test_primitives`, `test_packed` and `test_data` pass in Node and in Chrome 159; all test
+programs already compile. `web/tests/gpu.test.ts` tests the layer itself. Pausing works through callbacks, destructors
+and exceptions. The native suites and truck are unchanged.
+
+```bash
+emcmake cmake -S web -B web/build -G Ninja && ninja -C web/build
+```
+
+```bash
+cd web && npm ci --ignore-scripts && npm run check && npm test && npm run test:chrome
+```
 
 ### 1. Shaders (four agents in parallel)
 
-Each owns its shader folders and nothing else. Changes to `common/` or the Context go through the lead.
+Each owns its shader folders and nothing else. Changes to `common/` or the Context go through the lead. Read
+`web/shaders/README.md` first; `web/shaders/core` shows the style. Add finished tests to `READY` in `web/tests/run.ts`.
 
 | Agent | Folders | Size | Done when these pass |
 |---|---|---|---|
@@ -133,6 +145,9 @@ Each owns its shader folders and nothing else. Changes to `common/` or the Conte
 | B | `optim`, `loss` | 380 lines | `test_optimizer` (packed cases), `test_loss` |
 | C | `densify`, `init` | 550 lines | `test_densify`, `test_init` |
 | D | `stats`, `eval/ssim` | 500 lines | `test_stats`, `test_metrics` without LPIPS |
+
+Known in advance: B's `optim/step` needs several buffers in one GPU allocation, which the Context cannot do yet. D's
+`freq_update` uses 11 buffers and one map per view, so it fits for up to 5 views (the default schedule draws 4).
 
 A is the hardest and decides the speed, so it starts with forward, then backward.
 
@@ -188,12 +203,10 @@ Firefox and Safari (they may offer fewer storage buffers and no JSPI: check firs
 | Risk | Seen when | Answer |
 |---|---|---|
 | Browser overhead makes backward or sorting much slower | Gate after phase 2 | Compare with the checks switched off by a developer flag to find the cause; smaller shared memory; subgroups |
-| WebAssembly pausing does not work with C++ exceptions or callbacks | Phase 0 | Emscripten's older Asyncify |
 | Slow shader compilation on the first visit | Phase 2 | Compile in parallel while photos load |
 | Other GPUs expose fewer than 16 storage buffers | Phase 4, needs testers | Merge more buffers with the mechanism above |
 | Shader drift between GLSL and WGSL | Always | Same tests for both; a CI check that every GLSL file has a WGSL twin or is on the exception list |
 
-## Decisions for the user
+## Decision for the user
 
-1. Approve the downloads in phase 0. Needed to start.
-2. Hosting. Needed only in phase 5.
+Hosting. Needed only in phase 5.

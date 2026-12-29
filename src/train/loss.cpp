@@ -22,7 +22,7 @@ void Loss::record(Cmd& cmd, const RasterFrame& frame, const std::vector<Addr>& t
     cmd.barrier();
   }
   // Each view contributes its own mean loss; the batch loss is their sum (upstream scales by the view count).
-  const VkDeviceSize image_bytes = VkDeviceSize(width) * height * 8;
+  const DeviceSize image_bytes = DeviceSize(width) * height * 8;
   for (size_t v = 0; v < targets.size(); ++v) {
     const LossParams p{frame.color.addr + v * image_bytes, targets[v], frame.pixel_grad.addr + v * image_bytes,
                        loss_out ? loss_out->addr + v * sizeof(float) : 0, width, height, kC1, kC2,

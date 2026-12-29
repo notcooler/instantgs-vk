@@ -1,4 +1,4 @@
-#include "core/vk.h"
+#include "core/gpu.h"
 #include "core/embedded.h"
 #include <algorithm>
 #include <cstdio>
@@ -79,6 +79,10 @@ Context::Context(const ContextOptions& o) {
   VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sizes};
   vkGetPhysicalDeviceProperties2(physical, &p2);
   props = p2.properties;
+  device_name = props.deviceName;
+  for (uint32_t i = 0; i < mem_props.memoryHeapCount; ++i)
+    if (mem_props.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+      device_memory = std::max(device_memory, mem_props.memoryHeaps[i].size);
   subgroup_size = sub.subgroupSize;
 
   vkGetPhysicalDeviceQueueFamilyProperties(physical, &n, nullptr);
@@ -106,6 +110,7 @@ Context::Context(const ContextOptions& o) {
   if (!ext_af) s13.pNext = nullptr;
   vkGetPhysicalDeviceFeatures2(physical, &s2);
   float_atomics = ext_af && af.shaderBufferFloat32AtomicAdd && !getenv("INSTANTGS_NO_FLOAT_ATOMICS");
+  cas_shaders = !float_atomics;
   constexpr VkSubgroupFeatureFlags kClusters = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_CLUSTERED_BIT;
   subgroup_clusters = s13.computeFullSubgroups && s13.subgroupSizeControl && sizes.minSubgroupSize >= 16 &&
                       sizes.maxSubgroupSize <= 128 && (sub.supportedOperations & kClusters) == kClusters &&
@@ -337,11 +342,11 @@ void Context::download(const Buffer& src, void* data, size_t bytes, VkDeviceSize
   memcpy(data, s.mapped, bytes);
 }
 
-VkShaderModule Context::shaderModule(const std::string& file) {
+VkShaderModule NativeContext::shaderModule(const std::string& file) {
   const Embedded* found = nullptr;
   for (size_t i = 0; i < kEmbeddedCount; ++i) {
     if (!found && file == kEmbedded[i].name) found = &kEmbedded[i];
-    if (!float_atomics && file + "@cas" == kEmbedded[i].name) { found = &kEmbedded[i]; break; }
+    if (cas_shaders && file + "@cas" == kEmbedded[i].name) { found = &kEmbedded[i]; break; }
   }
   if (!found) throw std::logic_error("no embedded shader " + file);
   VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -351,7 +356,7 @@ VkShaderModule Context::shaderModule(const std::string& file) {
   return m;
 }
 
-VkPipeline Context::pipeline(const std::string& name, const std::vector<uint32_t>& spec) {
+VkPipeline NativeContext::pipeline(const std::string& name, const std::vector<uint32_t>& spec) {
   auto key = std::make_pair(name, spec);
   if (auto it = pipelines.find(key); it != pipelines.end()) return it->second;
   VkShaderModule m = shaderModule(name + ".comp");
@@ -383,17 +388,20 @@ Addr Cmd::push(const void* data, size_t bytes) {
   return arena.addr + at;
 }
 
-void Cmd::dispatchRaw(const std::string& name, Addr params, uint32_t x, uint32_t y, uint32_t z, const std::vector<uint32_t>& spec) {
+void Cmd::dispatchRaw(const std::string& name, const void* params, size_t bytes, uint32_t x, uint32_t y, uint32_t z,
+                      const std::vector<uint32_t>& spec) {
   if (!x || !y || !z) return;
+  const Addr at = push(params, bytes);
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, ctx->pipeline(name, spec));
-  vkCmdPushConstants(cb, ctx->layout, VK_SHADER_STAGE_ALL, 0, 8, &params);
+  vkCmdPushConstants(cb, ctx->layout, VK_SHADER_STAGE_ALL, 0, 8, &at);
   vkCmdDispatch(cb, x, y, z);
 }
 
-void Cmd::dispatchIndirectRaw(const std::string& name, Addr params, const Buffer& args, VkDeviceSize offset,
-                              const std::vector<uint32_t>& spec) {
+void Cmd::dispatchIndirectRaw(const std::string& name, const void* params, size_t bytes, const Buffer& args,
+                              DeviceSize offset, const std::vector<uint32_t>& spec) {
+  const Addr at = push(params, bytes);
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, ctx->pipeline(name, spec));
-  vkCmdPushConstants(cb, ctx->layout, VK_SHADER_STAGE_ALL, 0, 8, &params);
+  vkCmdPushConstants(cb, ctx->layout, VK_SHADER_STAGE_ALL, 0, 8, &at);
   vkCmdDispatchIndirect(cb, args.handle, offset);
 }
 

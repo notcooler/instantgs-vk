@@ -1,7 +1,7 @@
 // Generic GPU building blocks. Every call starts and ends with a barrier, so calls can be chained and mixed with
 // other dispatches freely. Scratch grows on demand and is owned by the Primitives object (one per module is fine).
 #pragma once
-#include "core/vk.h"
+#include "core/gpu.h"
 
 namespace igs {
 
@@ -30,14 +30,14 @@ public:
   bool sort(Cmd& cmd, Addr keys, Addr keys_alt, Addr vals, Addr vals_alt, Count n, uint32_t begin_bit, uint32_t end_bit,
             uint32_t key_words = 1);
 
-  // Writes VkDispatchIndirectCommand {ceil(min(count, n.max) / items_per_group), 1, 1} at args. groups must stay
+  // Writes the indirect arguments {ceil(min(count, n.max) / items_per_group), 1, 1} at args. groups must stay
   // below 65536.
   void indirectArgs(Cmd& cmd, Count n, uint32_t items_per_group, Addr args);
 
 private:
   Context& ctx;
   Buffer sums, args, hist, flag_index;
-  void ensure(Buffer& b, VkDeviceSize bytes);
+  void ensure(Buffer& b, DeviceSize bytes);
   void scanImpl(Cmd& cmd, Addr in, Addr out, Count n, Addr total, uint32_t pred);
   void argsImpl(Cmd& cmd, Count n, uint32_t div, uint32_t mul, Addr dst);
   template <class P> void perItems(Cmd& cmd, const char* shader, const P& p, Count n, uint32_t per_group, int slot);

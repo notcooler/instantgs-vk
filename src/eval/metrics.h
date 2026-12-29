@@ -1,5 +1,5 @@
 #pragma once
-#include "core/vk.h"
+#include "core/gpu.h"
 #include "data/dataset.h"
 namespace igs {
 struct ImageScores { double psnr = 0, ssim = 0, lpips = -1; };

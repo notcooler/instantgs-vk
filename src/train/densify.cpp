@@ -44,7 +44,7 @@ void allocateModel(Context& ctx, Model& m, uint32_t capacity, bool training) {
     m.adam = {};
     m.stats = {};
   }
-  for (auto& f : fields) *f.buffer = ctx.buffer(VkDeviceSize(capacity) * f.words * 4);
+  for (auto& f : fields) *f.buffer = ctx.buffer(DeviceSize(capacity) * f.words * 4);
   ctx.run([&](Cmd& c) { for (auto& f : fields) c.fill(*f.buffer, 0); });
 }
 
@@ -89,7 +89,7 @@ struct Densifier::Impl {
     spare.clear();
     const auto move = [&](const Field& f, uint32_t rows) {
       if (!*f.buffer) return;
-      const VkDeviceSize used = VkDeviceSize(rows) * f.words * 4;
+      const DeviceSize used = DeviceSize(rows) * f.words * 4;
       Buffer next = ctx.buffer(wanted * f.words * 4);
       ctx.run([&](Cmd& c) {
         c.copy(*f.buffer, next, used);
@@ -110,9 +110,9 @@ struct Densifier::Impl {
 
   Buffer& spareFor(Cmd& c, uint32_t words, uint32_t capacity) {
     Buffer& s = spare[words];
-    if (s.size < VkDeviceSize(capacity) * words * 4) {
+    if (s.size < DeviceSize(capacity) * words * 4) {
       s = Buffer{};
-      s = ctx.buffer(VkDeviceSize(capacity) * words * 4);
+      s = ctx.buffer(DeviceSize(capacity) * words * 4);
       c.fill(s, 0);
       c.barrier();
     }
@@ -154,7 +154,7 @@ struct Densifier::Impl {
   }
 
   void zeroMoments(Cmd& c, Model& m) {
-    for (auto& f : momentFields(m)) c.fill(*f.buffer, 0, 0, VkDeviceSize(m.count) * f.words * 4);
+    for (auto& f : momentFields(m)) c.fill(*f.buffer, 0, 0, DeviceSize(m.count) * f.words * 4);
   }
 
   struct OpacityParams { Addr opacity; uint32_t n, cap; float value; };

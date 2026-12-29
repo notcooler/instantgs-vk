@@ -24,7 +24,7 @@ struct RasterParams {
 
 enum Counter { kSplats, kPairs, kLiveSplats, kLivePairs };
 // Byte offsets of indirect arguments in the counter buffer; kArgsLarge is C_LARGE_ARGS.
-constexpr VkDeviceSize kArgsSplats = 32, kArgsLarge = 48, kArgsPairs = 64, kCounterBytes = 80;
+constexpr DeviceSize kArgsSplats = 32, kArgsLarge = 48, kArgsPairs = 64, kCounterBytes = 80;
 constexpr uint32_t kMinPairs = 1u << 20, kPairsPerSplat = 3, kPairsPerPixel = 4;
 
 }  // namespace
@@ -46,7 +46,7 @@ struct Rasterizer::Impl {
 
   explicit Impl(Context& c) : ctx(c), prims(c) {}
 
-  void grow(Buffer& b, VkDeviceSize bytes) {
+  void grow(Buffer& b, DeviceSize bytes) {
     if (b.size >= bytes) return;
     b = Buffer{};  // release first: the old and new storage need not fit together
     b = ctx.buffer(bytes);
@@ -137,14 +137,14 @@ void Rasterizer::forward(Cmd& cmd, const RasterInput& in) {
   p.box_mult = in.compact_box_mult; p.extent = in.extent; p.inv_grad_scale = 1.0f / pixelGradientScale(width * height);
   std::copy_n(in.background, 3, p.background);
 
-  const auto args = [&](uint32_t counter, uint32_t max, uint32_t per_group, VkDeviceSize at) {
+  const auto args = [&](uint32_t counter, uint32_t max, uint32_t per_group, DeviceSize at) {
     s.prims.indirectArgs(cmd, {max, s.counters.addr + counter * 4}, per_group, s.counters.addr + at);
   };
   cmd.zone("project");
   cmd.barrier();
   cmd.fill(s.counters);
-  cmd.fill(s.ranges, 0, 0, VkDeviceSize(tiles) * 8);
-  if (in.training) cmd.fill(f.visible, 0, 0, VkDeviceSize(splats + 31) / 32 * 4);
+  cmd.fill(s.ranges, 0, 0, DeviceSize(tiles) * 8);
+  if (in.training) cmd.fill(f.visible, 0, 0, DeviceSize(splats + 31) / 32 * 4);
   cmd.barrier();
   cmd.dispatch("raster/project", p, groups(m.count, 256), views, 1, packedSpec(m.packed));
 
@@ -199,7 +199,7 @@ std::vector<uint8_t> Rasterizer::renderRgb8(const RasterInput& in) {
   const uint32_t pixels = uint32_t(in.cameras.at(0).width) * in.cameras[0].height * uint32_t(in.cameras.size());
   const uint32_t words = groups(pixels, 4) * 3;
   Buffer packed = s.ctx.buffer(uint64_t(words) * 4), host = s.ctx.buffer(uint64_t(words) * 4 + 16, Mem::Readback);
-  const VkDeviceSize gate_at = uint64_t(words) * 4;
+  const DeviceSize gate_at = uint64_t(words) * 4;
   for (;;) {
     s.ctx.run([&](Cmd& cmd) {
       clearGate(cmd);
