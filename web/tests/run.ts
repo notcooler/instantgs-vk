@@ -8,7 +8,7 @@ import type { Result } from './harness.ts';
 
 const web = dirname(dirname(fileURLToPath(import.meta.url)));
 const READY = ['test_core', 'test_primitives', 'test_packed', 'test_data', 'test_densify', 'test_init',
-  'test_loss', 'test_optimizer', 'test_stats', 'test_metrics'];  // grows as shaders are ported
+  'test_loss', 'test_optimizer', 'test_stats', 'test_metrics', 'test_raster'];
 
 const args = process.argv.slice(2), split = args.indexOf('--'), program = split >= 0 ? args.splice(split).slice(1) : [];
 const option = (name: string) => {
