@@ -30,9 +30,11 @@ export type FromWorker =
   | { type: 'ready'; gpu: string; version: string }
   | { type: 'scene'; photos: number; points: number; width: number; height: number; radius: number;
       cameras: SceneCamera[]; estimateBytes?: number; estimates?: MemoryEstimate[] }
-  | { type: 'progress'; phase: 'photos' | 'training'; done: number; total: number; gaussians: number }
+  | { type: 'points'; xyz: Float32Array }                      // a sample of COLMAP's points, before 'scene'
+  | { type: 'progress'; phase: 'photos' | 'training' | 'scoring'; done: number; total: number; gaussians: number }
   // stopped while loading photos: gaussians is 0 and there is no model to show or save
   | { type: 'trained'; seconds: number; gaussians: number; peakBytes: number; stopped: boolean }
+  | { type: 'scores'; photos: number; psnr: number; ssim: number }  // after 'trained', of the photos held back
   | { type: 'saved'; name: string; data: Blob }
   | { type: 'error'; message: string }
   | { type: 'log'; line: string };

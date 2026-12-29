@@ -2,7 +2,7 @@
 // Trains with the page's defaults, changes nothing in the scene folder. --url tests a page that is already served.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,7 +32,7 @@ async function until(pattern: RegExp, seconds: number) {
   const end = Date.now() + seconds * 1000;
   for (;;) {
     const text = await status();
-    if (pattern.test(text)) return text;
+    if (new RegExp(pattern, 'i').test(text)) return text;
     if (/^Error/.test(text) || Date.now() > end) throw new Error(`waiting for ${pattern}: "${text}" ${complaints.join('; ')}`);
     await page.waitForTimeout(50);
   }
@@ -50,6 +50,146 @@ async function picture(name: string) {
     const n = d.length / 4, mean = sum / n;
     return { mean, spread: Math.sqrt(square / n - mean * mean) };
   }, png.toString('base64'));
+}
+/** Mean difference of two screenshots of the view, 0 to 255. */
+async function difference(a: Buffer, b: Buffer) {
+  return page.evaluate(async pictures => {
+    const [p, q] = await Promise.all(pictures.map(async data => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const c = new OffscreenCanvas(600, 400).getContext('2d')!;
+      c.drawImage(image, 0, 0, 600, 400);
+      return c.getImageData(0, 0, 600, 400).data;
+    }));
+    return p.reduce((sum, v, i) => sum + Math.abs(v - q[i]), 0) / p.length;
+  }, [a.toString('base64'), b.toString('base64')]);
+}
+const view = () => page.locator('#view').screenshot();
+/** Does something and tells how much the view differs once that is drawn. */
+async function changedBy(action: () => Promise<unknown>) {
+  const before = await view();
+  await action();
+  await page.waitForTimeout(400);
+  return difference(before, await view());
+}
+async function drag(dx: number, dy: number) {
+  const box = (await page.locator('#view').boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 6 });
+  await page.mouse.up();
+}
+
+/** The controls of the view; needs a trained model. */
+async function checkView() {
+  const still = await changedBy(async () => {});
+  check('the view stands still by itself', still < 0.01, still.toFixed(3));
+  const start = await view(), moves: [string, () => Promise<unknown>][] = [
+    ['dragging orbits', () => drag(150, 40)],
+    ['the wheel zooms', async () => { await page.mouse.wheel(0, -300); }],
+    ['a double click sets the centre and changes nothing else', () => page.mouse.dblclick(400, 420)],
+    ['W flies', () => page.keyboard.press('w', { delay: 300 })],
+    ['arrow keys orbit', () => page.locator('#view').press('ArrowLeft', { delay: 300 })],
+    ['N shows the next photo\'s position', () => page.keyboard.press('n')],
+  ];
+  for (const [what, action] of moves) {
+    const d = await changedBy(action), quiet = /changes nothing/.test(what);
+    if (quiet) await page.waitForTimeout(1000);  // the mark fades
+    check(what, quiet ? d < 2 : d > 3, d.toFixed(1));
+  }
+  await page.keyboard.press('p');
+  await page.waitForTimeout(400);
+  const back = await difference(start, await view());
+  check('P leads back to the first position', back < 1, back.toFixed(2));
+  const photo = await changedBy(() => page.locator('#compare').click());
+  check('the photo lies exactly over the view', photo > 0.5 && photo < 25, photo.toFixed(1));
+  await page.locator('#compare').click();
+
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.waitForTimeout(500);
+  const small = await view();
+  await page.setViewportSize({ width: 600, height: 900 });
+  await page.waitForTimeout(500);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+  check('fits narrow windows', wide <= 600, `${wide} px`);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(500);
+  const same = await difference(start, await view()), other = await difference(start, small);
+  check('follows the size of the window', same < 1 && other > 1, `${same.toFixed(2)}, ${other.toFixed(1)}`);
+}
+
+/** Every length that the page offers must fit the schedule: the scene is read again and the options are checked. */
+async function checkSettings() {
+  const reread = () => page.waitForTimeout(900), failed = () => page.locator('#error').isVisible();
+  const lengths = [['standard', 1], ['standard', 730], ['high', 1], ['high', 99999], ['standard', 7000]];
+  for (const [preset, steps] of lengths) {
+    await page.locator('#preset').selectOption(String(preset));
+    await page.locator('#iterations').fill(String(steps));
+    await page.locator('#iterations').blur();
+    await reread();
+    check(`${preset} with ${await page.locator('#iterations').inputValue()} steps is valid`, !await failed(),
+      await status());
+  }
+  await page.locator('#preset').selectOption('standard');
+  await page.locator('#advanced summary').click();
+  const usual = await page.locator('#options').inputValue();
+  await page.locator('#options').fill('--no_such_option');
+  await page.locator('#options').blur();
+  await reread();
+  const text = await page.locator('#error').innerText();
+  check('explains a wrong option', /extra options is not valid/.test(text), text.replaceAll('\n', ' '));
+  await page.locator('#options').fill(usual);
+  await page.locator('#options').blur();
+  await reread();
+  check('the error goes away when it is corrected', !await failed());
+
+  // With too little memory for full size, automatic takes less and full size gives a warning.
+  const shownSize = () => page.locator('#size option:checked').innerText(), full = await shownSize();
+  await page.locator('#budget option').first().evaluate(o => { (o as HTMLOptionElement).value = '1.5'; });
+  await page.locator('#budget').selectOption('1.5');
+  const less = await shownSize();
+  check('automatic size fits the memory', less !== full && !await page.locator('#smaller').isVisible(), `${full}; ${less}`);
+  await page.locator('#size').selectOption('1');
+  const warning = await page.locator('#memory').innerText();
+  await page.locator('#smaller').click();
+  check('warns about too large photos and offers less', /may fail/.test(warning) && await shownSize() === less, warning);
+  await page.locator('#budget').selectOption('4');
+  await page.locator('#advanced summary').click();
+}
+
+/** Drops two scenes at once; of the second one most photos are missing. */
+async function checkSeveralScenes() {
+  const temporary = mkdtempSync(join(tmpdir(), 'igs-app-test-')), few = join(temporary, 'few');
+  try {
+    cpSync(join(scene, 'sparse'), join(few, 'sparse'), { recursive: true });
+    cpSync(join(scene, 'images', readdirSync(join(scene, 'images'))[0]), join(few, 'images', 'one.jpg'));
+    const devtools = await page.context().newCDPSession(page);
+    const data = { items: [], files: [scene, few], dragOperationsMask: 1 };
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
+      await devtools.send('Input.dispatchDragEvent', { type, x: 300, y: 300, data });
+    await until(/2 scenes/, 10);
+    if (shots) await page.screenshot({ path: join(shots, 'several.png') });
+    await page.locator('#scenes button', { hasText: 'few' }).click();
+    await page.locator('#error').waitFor({ timeout: 10000 });
+    const text = await page.locator('#error-text').innerText();
+    if (shots) await page.screenshot({ path: join(shots, 'error.png') });
+    check('explains missing photos', /missing/.test(text), text);
+    await page.locator('#scenes button', { hasNotText: 'few' }).click();
+    check('lets one choose between scenes', /photos/.test(await until(/ready/, 20)), await status());
+  } finally {
+    rmSync(temporary, { recursive: true });
+  }
+}
+
+async function checkWithoutWebGpu(address: string) {
+  const old = await browser.newPage();
+  await old.addInitScript(() => Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined }));
+  await old.goto(address);
+  const text = await old.locator('#stage').innerText();
+  check('says what is needed without WebGPU',
+    /cannot use the graphics card/.test(text) && /Chrome or Edge/.test(text) &&
+    await old.locator('#train').isDisabled());
+  if (shots) await old.screenshot({ path: join(shots, 'without_webgpu.png') });
+  await old.close();
 }
 
 // ---- loading: web/app/loading.ts, decode.ts ----
@@ -212,10 +352,14 @@ try {
       }
     };
   });
-  await page.goto(url ?? `${server!.resolvedUrls!.local[0]}`);
+  const address = url ?? server!.resolvedUrls!.local[0];
+  await checkWithoutWebGpu(address);
+  await page.goto(address);
   await until(/version/, 20);
   await page.locator('#folder').setInputFiles(scene);
   check('reads the scene', /photos/.test(await until(/photos/, 20)), await status());
+  await checkSettings();
+  await checkSeveralScenes();
   if (!url) {  // these need the TypeScript files
     await checkDecoding();
     await checkBrokenScenes();
@@ -224,18 +368,25 @@ try {
   await page.locator('#train').click();
   await until(/photos [1-9]/, 20);
   await page.locator('#stop').click();
-  const early = await until(/Trained|training/, 10);
-  check('stops while loading photos', / 0 Gaussians, stopped/.test(early), early);
+  const early = await until(/Stopped|training/, 10);
+  check('stops while loading photos', /Stopped while reading/.test(early) &&
+    !await page.locator('#save').isVisible() && await page.locator('#train').isEnabled(), early);
   await page.locator('#train').click();
   await until(/training [1-9]/, 60);
   const during = await picture('during');
   check('shows a picture while training', during.spread > 10, JSON.stringify(during));
+  await until(/training [3-9]\d\d/, 60);
+  const orbit = await changedBy(() => drag(200, 0));
+  check('can be orbited while training', orbit > 3, orbit.toFixed(1));
+  await page.keyboard.press('r');
   const text = await until(/Trained/, 90);
   await checkEvents();
   check('trains', !/stopped/.test(text), text);
   await page.waitForTimeout(300);
   const after = await picture('after');
   check('shows the result', after.spread > 10, JSON.stringify(after));
+
+  await checkView();
 
   const download = page.waitForEvent('download');
   await page.locator('#save').click();

@@ -2,6 +2,7 @@
 import factory from '../build/app.js';
 import { Gpu } from '../src/gpu.ts';
 import { Presenter } from '../src/present.ts';
+import { PictureTimer } from './liveview.ts';
 import { PhotoLoader } from './decode.ts';
 import type { FromWorker, ToWorker, View } from './protocol.ts';
 
@@ -10,23 +11,29 @@ const sources = new Map(Object.entries(files).map(([path, text]) => [path.replac
 const send = (message: FromWorker) => self.postMessage(message);
 const log = (line: string) => send({ type: 'log', line });
 
-const MAX_AGE = 100;  // ms after which a picture is drawn again although the camera has not moved, while training
+const timer = new PictureTimer();
 let module: any, presenter: Presenter | undefined, view: View | undefined, stopping = false, training = false;
-let moved = false, drawn = 0, jobs = Promise.resolve();
+let moved = false, jobs = Promise.resolve();
 
 const gpu = new Gpu(sources, () => module.HEAPU8);
 const host = {
   event: (json: string) => send(JSON.parse(json)),
-  stopping: () => stopping,
+  stopping() { timer.step(); return stopping; },  // asked once after every training step
   photos: new PhotoLoader(() => module),
   view(at: number) {
-    if (!view || !(moved || (training && performance.now() - drawn > MAX_AGE))) return false;
+    if (!view || !timer.due(moved, training)) return false;
     moved = false;
-    drawn = performance.now();
+    timer.drew();
     const { buffer } = module.HEAPU8 as Uint8Array;
     new Float32Array(buffer, at >>> 0, 21).set([...view.view, ...view.centre, view.tanX, view.tanY]);
     new Int32Array(buffer, (at >>> 0) + 84, 2).set([view.width, view.height]);
     return true;
+  },
+  points(at: number, count: number, stride: number) {
+    const all = new Float32Array((module.HEAPU8 as Uint8Array).buffer, at >>> 0, count * 3);
+    const xyz = new Float32Array(Math.ceil(count / stride) * 3);
+    for (let i = 0; i * stride < count; ++i) xyz.set(all.subarray(3 * i * stride, 3 * i * stride + 3), 3 * i);
+    self.postMessage({ type: 'points', xyz } satisfies FromWorker, { transfer: [xyz.buffer] });
   },
   present: (color: number, width: number, height: number) => presenter?.present(color, width, height),
 };
@@ -45,7 +52,8 @@ function renderSoon() {
   rendering = true;
   run(async () => {
     rendering = false;
-    if (await call('appRender') === 2 && moved && !training) setTimeout(renderSoon, 5);
+    // 0: drawn, 3: the picture before is not finished. It is looked at once more then, in case it has to be repeated.
+    if ([0, 3].includes(await call('appRender')) && !training) setTimeout(renderSoon, 4);
   });
 }
 
@@ -70,8 +78,7 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       stopping = false;
       run(async () => {
         training = true;
-        await call('appTrain', ['string'], [data.options.join('\n')]);
-        training = false;
+        try { await call('appTrain', ['string'], [data.options.join('\n')]); } finally { training = false; }
         moved = true;
         renderSoon();
       });
