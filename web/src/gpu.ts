@@ -113,6 +113,8 @@ export class Gpu {
 
   /** For drawing results on a canvas, see present.ts. */
   get device() { return this.#device; }
+  /** Why the device is gone, or ''. close() and open() start again; everything on the GPU is lost. */
+  get lost() { return this.#lost; }
   buffer(id: number) { return this.#gpuBuffer(id); }
 
   // ---- buffers ----
@@ -451,7 +453,9 @@ export class Gpu {
     if (this.#checks.length) await Promise.all(this.#checks.splice(0));
     await Promise.all([...this.#running].filter(([v]) => v <= value).map(([, finished]) => finished));
     if (this.messages.length === this.#seen && !this.#lost) return 0;
-    this.error = this.messages.at(-1)!;
+    // A lost GPU first shows as some other error, so give the real reason a moment to arrive.
+    if (!this.#lost) await Promise.race([this.#device.lost, new Promise(r => setTimeout(r, 300))]);
+    this.error = this.#lost ? `the GPU was lost: ${this.#lost}` : this.messages.at(-1)!;
     this.#seen = this.messages.length;
     return -1;
   }

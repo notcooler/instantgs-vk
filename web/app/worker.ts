@@ -44,8 +44,15 @@ const host = {
 const call = (name: string, types: string[] = [], args: unknown[] = []): Promise<number> =>
   module.ccall(name, 'number', types, args, { async: true });
 
+let canvas: OffscreenCanvas;
+async function openGpu() {
+  presenter = undefined;
+  if (await call('appOpen') === 0) presenter = new Presenter(gpu, canvas);
+}
+
 function run(job: () => Promise<unknown>) {
-  jobs = jobs.then(job).then(() => {}, e => send({ type: 'error', message: String((e as Error)?.message ?? e) }));
+  // A driver reset takes the GPU away. The next thing that the page asks for starts with a new one.
+  jobs = jobs.then(async () => { if (gpu.lost) await openGpu(); }).then(job).then(() => {}, e => send({ type: 'error', message: String((e as Error)?.message ?? e) }));
 }
 
 /** Draws the trained model when the camera moves; while training, C++ draws between steps. */
@@ -71,7 +78,8 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
     case 'canvas':
       run(async () => {
         module = await factory({ gpu, app: host, print: log, printErr: log });
-        if (await call('appOpen') === 0) presenter = new Presenter(gpu, data.canvas);
+        canvas = data.canvas;
+        await openGpu();
       });
       break;
     case 'scene':

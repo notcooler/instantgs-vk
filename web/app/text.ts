@@ -8,7 +8,7 @@ export function duration(seconds: number) {
 
 const KNOWN: [RegExp, string][] = [
   [/GPU was lost|device.*lost/i,
-    'The graphics card stopped responding. Reload the page and choose a smaller photo size.'],
+    'The graphics card stopped responding. Train again, with a smaller photo size if it happens repeatedly.'],
   [/cannot allocate|larger than this GPU|out of memory|bad_alloc|allocation failed/i,
     'There is not enough memory. Choose a smaller photo size and train again.'],
   [/--prune_iterations|--res_downscale_until_iter|--batch_size_until_iter|--sh_degree_iterations/,

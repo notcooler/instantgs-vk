@@ -40,6 +40,9 @@ extern "C" {
 
 EMSCRIPTEN_KEEPALIVE int appOpen() {
   return guarded([] {
+    app.view.reset();  // after a lost GPU: nothing of the old one may be left
+    app.model = Model{};
+    app.ctx.reset();
     app.ctx = std::make_unique<Context>();
     app.view = std::make_unique<LiveView>(*app.ctx);
     Json j = Json::object();
