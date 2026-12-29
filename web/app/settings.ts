@@ -10,13 +10,12 @@ interface Preset {
   schedule: Schedule;  // everything that is counted in steps
   other: string;
   work: number[];      // the part of the time that has passed after 0, 10, ... 100% of the steps, measured on truck
-  memory: number;      // truck's real peak divided by the estimate of the 'scene' event
 }
 
 /** standard: the defaults of src/data/schedule.h. high: the quality preset of src/cli/cmd_eval.cpp. */
 export const presets = {
   standard: {
-    steps: 1000, grain: 50, other: '', memory: 1,
+    steps: 1000, grain: 50, other: '',
     work: [0, 0.04, 0.09, 0.13, 0.19, 0.25, 0.34, 0.55, 0.75, 0.87, 1],
     schedule: {
       sh_degree_iterations: [150, 350, 550], res_downscale_until_iter: [400, 600], batch_size_until_iter: [800],
@@ -26,7 +25,7 @@ export const presets = {
     },
   },
   high: {
-    steps: 1600, grain: 80, memory: 1.5,
+    steps: 1600, grain: 80,
     work: [0, 0.04, 0.08, 0.11, 0.18, 0.29, 0.5, 0.62, 0.75, 0.87, 1],
     other: '--batch_sizes 8 2 --res_downscales 8 4 2 --prune_min_opacity 0.01 --optimizer_prune_fraction 0.1 ' +
       '--lambda_opacity_entropy 0.001 --densify_grad_consistency_threshold_mult 1.15 ' +

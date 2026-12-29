@@ -246,7 +246,10 @@ uint64_t estimatePeakBytes(const TrainOptions& opt, size_t points, const std::ve
   }
   const int views = std::min(int(images.size()), *std::max_element(opt.batch_sizes.begin(), opt.batch_sizes.end()));
   const double capacity = double(initialCapacity(points, opt)), at_start = 1.4 * double(points);
-  const double grown = std::max(1300 * std::sqrt(mean), at_start);
+  // Fitted to measured runs of four scenes: the default schedule has 3 structure events, the quality preset 8.
+  const double events = double(std::count_if(schedule.steps.begin(), schedule.steps.end(), [](const DensityStep& s) {
+    return s.kind == DensityKind::Structure || s.kind == DensityKind::StructureWithOptimizerPrune; }));
+  const double grown = std::max(1300 * std::sqrt(mean) + 160e3 * std::max(events - 3, 0.0), at_start);
   const bool packed = opt.precision == "packed" && canPack(opt.adam_beta1, opt.adam_beta2);
   // See Rasterizer::reserve; the last term is the scratch memory of densification and the EMA.
   const auto drawing = [&](double gaussians) {
