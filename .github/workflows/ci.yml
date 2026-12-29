@@ -1,6 +1,6 @@
 name: build
 # Runs for tags like v1.2.3, not for ordinary pushes. If the tag is on main and the tests pass, it publishes a release
-# with both binaries. Pull requests and manual runs only build and test.
+# with both binaries and the web version. Pull requests and manual runs only build and test.
 on:
   push:
     tags: ["v*"]
@@ -71,9 +71,54 @@ jobs:
           name: instantgs-windows-x64
           path: build/Release/instantgs.exe
 
+  web:
+    runs-on: ubuntu-24.04
+    env:
+      EMSDK_VERSION: 7.0.5
+      EMSDK_COMMIT: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.11.1  # runs TypeScript and has the JSPI flag that the tests use
+      - name: Install a software Vulkan driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libvulkan1 mesa-vulkan-drivers
+          ls /usr/share/vulkan/icd.d/lvp_icd*.json
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          [ "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = "$EMSDK_COMMIT" ]
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+          echo "$RUNNER_TEMP/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+      - name: Build the C++
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; fi
+          emcmake cmake -S web -B web/build -G Ninja -DINSTANTGS_VERSION="$version" && ninja -C web/build
+      - name: Check and build the page
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm run build
+      - name: Test on lavapipe
+        working-directory: web
+        run: |
+          export VK_DRIVER_FILES="$(echo /usr/share/vulkan/icd.d/lvp_icd*.json)"
+          npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instantgs-web
+          path: web/dist
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: [linux, windows]
+    needs: [linux, windows, web]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -106,9 +151,13 @@ jobs:
           done
           tar -czf "dist/instantgs-$TAG-linux-x64.tar.gz" "instantgs-$TAG-linux-x64"
           zip -qr "dist/instantgs-$TAG-windows-x64.zip" "instantgs-$TAG-windows-x64"
+          grep -qrF "${TAG#v}" artifacts/instantgs-web/assets/*.wasm
+          mv artifacts/instantgs-web "instantgs-$TAG-web"
+          cp web/README.md "instantgs-$TAG-web/README.md"
+          zip -qr "dist/instantgs-$TAG-web.zip" "instantgs-$TAG-web"
           cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Publish
         run: |
           flags=(); [[ "$TAG" == *-* ]] && flags+=(--prerelease)
           gh release create "$TAG" dist/* --verify-tag --title "instantgs-vk $TAG" --generate-notes "${flags[@]}" \
-            --notes "Vulkan port of [InstantGS](https://github.com/jonggul2/InstantGS) by Kim and Won, written by Claude and supervised by notcooler. Needs a GPU driver with Vulkan 1.3."
+            --notes "Vulkan port of [InstantGS](https://github.com/jonggul2/InstantGS) by Kim and Won, written by Claude and supervised by notcooler. Needs a GPU driver with Vulkan 1.3. The web version is a folder for any static web server and needs a current desktop Chrome or Edge."

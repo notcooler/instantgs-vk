@@ -5,6 +5,7 @@
 #include <string>
 #include "core/gpu.h"
 #include "data/dataset.h"
+#include "data/json.h"
 #include "raster/raster.h"
 #include "train/trainer.h"
 
@@ -34,5 +35,20 @@ struct App {
 };
 extern App app;
 
+void stopScoring();  // frees its memory; before the scene or the model changes
 void sendEvent(const std::string& json);  // to the page, see FromWorker in web/app/protocol.ts
+
+// Runs a step of the app; errors go to the page.
+template <class F> int guarded(F&& work) {
+  try {
+    work();
+    return 0;
+  } catch (const std::exception& e) {
+    Json j = Json::object();
+    j["type"] = Json::of(std::string("error"));
+    j["message"] = Json::of(std::string(e.what()));
+    sendEvent(j.dump(0));
+    return 1;
+  }
+}
 }  // namespace igs

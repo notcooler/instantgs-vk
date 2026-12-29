@@ -81,6 +81,39 @@ static int selfTest() {
     CHECK(std::abs(ss - 1) < 1e-6 && std::abs(dot - std::sqrt(mm)) < 1e-6 * std::sqrt(mm));
   }
 
+  // In pieces: the same bytes, for models smaller than a piece, of several pieces and empty.
+  const auto part = [](const HostModel& of, size_t begin, size_t n) {
+    HostModel p;
+    p.count = n;
+    const auto take = [&](const std::vector<float>& from, std::vector<float>& to, size_t w) {
+      to.assign(from.begin() + begin * w, from.begin() + (begin + n) * w);
+    };
+    take(of.xyz, p.xyz, 3); take(of.opacity, p.opacity, 1); take(of.scaling, p.scaling, 3);
+    take(of.rotation, p.rotation, 4); take(of.dc, p.dc, 3); take(of.sh_rest, p.sh_rest, 45);
+    return p;
+  };
+  HostModel large;
+  large.count = 140001;
+  const auto grow = [&](std::vector<float>& v, size_t w) {
+    v.resize(large.count * w);
+    for (size_t i = 0; i < v.size(); ++i) v[i] = float(int(i * 7919 % 20011) - 10000) * 1e-4f;
+  };
+  grow(large.xyz, 3); grow(large.opacity, 1); grow(large.scaling, 3); grow(large.rotation, 4); grow(large.dc, 3);
+  grow(large.sh_rest, 45);
+  const HostModel nothing;
+  for (const HostModel* whole : {&std::as_const(m), &std::as_const(large), &nothing})
+    for (bool standard : {false, true}) {
+      std::string bytes;
+      size_t longest = 0;
+      streamPly(whole->count, standard, [&](size_t begin, size_t n) { return part(*whole, begin, n); },
+                [&](const void* data, size_t n) {
+        bytes.append(static_cast<const char*>(data), n);
+        longest = std::max(longest, n);
+      });
+      if (standard) saveStandardPly(dir + "/whole.ply", *whole); else savePly(dir + "/whole.ply", *whole);
+      CHECK(bytes == readTextFile(dir + "/whole.ply") && longest <= 17 << 20);
+    }
+
   const auto scene = [&](const std::vector<std::string>& names) {  // cameras in a row, looking the same way
     std::filesystem::create_directories(dir + "/scene/sparse/0");
     std::string cameras, images;
@@ -140,6 +173,9 @@ static int selfTest() {
     uploadModel(ctx, m, model);
     const HostModel d = downloadModel(ctx, model);
     CHECK(d.count == m.count && d.sh_rest == m.sh_rest && d.rotation == m.rotation && d.opacity == m.opacity);
+    const HostModel some = downloadModel(ctx, model, 32, 38), same = part(m, 32, 38);
+    CHECK(some.xyz == same.xyz && some.dc == same.dc && some.scaling == same.scaling && some.opacity == same.opacity);
+    CHECK(some.rotation == same.rotation && some.sh_rest == same.sh_rest);
   }
   std::filesystem::remove_all(dir);
   printf("data: %s\n", failures ? "FAIL" : "ok");

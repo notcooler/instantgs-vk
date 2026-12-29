@@ -1,23 +1,29 @@
-// Uses the page in Chrome like a person:  node web/tests/app.test.ts SCENE_FOLDER [--shots DIR] [--url URL]
+// Uses the page in Chrome like a person:  node web/tests/app.test.ts SCENE_FOLDER [--shots DIR] [--url URL] [--native PROGRAM]
 // Trains with the page's defaults, changes nothing in the scene folder. --url tests a page that is already served.
+// --native compares saved models and scores with that instantgs binary.
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
+import { checkOutput, checkPicker, watchWorker } from './output.ts';
 
 const web = dirname(dirname(fileURLToPath(import.meta.url))), args = process.argv.slice(2);
 const option = (name: string) => { const at = args.indexOf(name); return at >= 0 ? args.splice(at, 2)[1] : undefined; };
-const shots = option('--shots'), url = option('--url'), scene = resolve(args[0]);
+const shots = option('--shots'), url = option('--url'), native = option('--native'), scene = resolve(args[0]);
 
 const server = url ? undefined : await createServer({ root: web, logLevel: 'error',
   server: { port: 0, host: '127.0.0.1', hmr: false }, optimizeDeps: { noDiscovery: true } });
 await server?.listen();
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+await watchWorker(page);
 const complaints: string[] = [];
 page.on('pageerror', e => complaints.push(e.message));
 page.on('console', m => { if (m.type() === 'error') complaints.push(m.text()); });
+
+const hosts = new Set<string>();
+page.on('request', r => { if (/^\w+:\/\//.test(r.url())) hosts.add(new URL(r.url()).host); });
 
 let failures = 0;
 function check(what: string, ok: boolean, detail = '') {
@@ -74,9 +80,13 @@ try {
   await until(/training [1-9]\d/, 60);
   await page.locator('#stop').click();
   check('stops and trains a second time', /stopped/.test(await until(/Trained/, 20)), await status());
+
+  await checkOutput(page, check, scene, native);
+  if (!url) await checkPicker(page, check);
 } catch (e) {
   check('finishes', false, (e as Error).message);
 }
+check('talks to no other server', hosts.size === 1, [...hosts].join(' '));
 check('no errors on the console', !complaints.length, complaints.slice(0, 3).join('; '));
 await browser.close();
 await server?.close();

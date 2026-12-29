@@ -278,14 +278,16 @@ void uploadModel(Context& ctx, const HostModel& h, Model& model) {
   put(h.sh_rest, model.g.sh_rest);
 }
 
-HostModel downloadModel(Context& ctx, const Model& model) {
+HostModel downloadModel(Context& ctx, const Model& model) { return downloadModel(ctx, model, 0, model.count); }
+
+HostModel downloadModel(Context& ctx, const Model& model, size_t begin, size_t count) {
   HostModel h;
-  h.count = model.count;
+  h.count = count;
   const auto get = [&](const Buffer& b, std::vector<float>& v, size_t width) {
     v.resize(h.count * width);
     const size_t bytes = v.size() * 4, chunk = size_t(64) << 20;
     for (size_t at = 0; at < bytes; at += chunk)
-      ctx.download(b, reinterpret_cast<char*>(v.data()) + at, std::min(chunk, bytes - at), at);
+      ctx.download(b, reinterpret_cast<char*>(v.data()) + at, std::min(chunk, bytes - at), begin * width * 4 + at);
   };
   get(model.g.xyz, h.xyz, 3);
   get(model.g.opacity, h.opacity, 1);
@@ -296,7 +298,8 @@ HostModel downloadModel(Context& ctx, const Model& model) {
     get(model.g.sh_rest, h.sh_rest, kShRest);
     return h;
   }
-  const auto words = ctx.read<uint32_t>(model.g.sh_rest, h.count * kPackedRestWords);
+  const auto words = ctx.read<uint32_t>(model.g.sh_rest, h.count * kPackedRestWords,
+                                        begin * kPackedRestWords * 4);
   h.sh_rest.resize(h.count * kShRest);
   for (size_t i = 0; i < h.count; ++i) unpackRest(&words[i * kPackedRestWords], &h.sh_rest[i * kShRest]);
   return h;

@@ -13,20 +13,6 @@ App app;
 void sendEvent(const std::string& json) { hostEvent(json.c_str()); }
 
 namespace {
-// Runs a step of the app; errors go to the page.
-template <class F> int guarded(F&& work) {
-  try {
-    work();
-    return 0;
-  } catch (const std::exception& e) {
-    Json j = Json::object();
-    j["type"] = Json::of(std::string("error"));
-    j["message"] = Json::of(std::string(e.what()));
-    sendEvent(j.dump(0));
-    return 1;
-  }
-}
-
 void progress(const char* phase, double done, double total, uint32_t gaussians = 0) {
   Json j = Json::object();
   j["type"] = Json::of(std::string("progress"));
@@ -67,6 +53,7 @@ EMSCRIPTEN_KEEPALIVE int appOpen() {
 // Reads the COLMAP files under /scene.
 EMSCRIPTEN_KEEPALIVE int appScene(const char* options) {
   return guarded([&] {
+    stopScoring();
     app.opt = optionsOf(options);
     app.scene = readColmapScene("/scene", app.opt.images, app.opt.eval, true);
     Json j = Json::object();
@@ -95,6 +82,7 @@ EMSCRIPTEN_KEEPALIVE int appScene(const char* options) {
 
 EMSCRIPTEN_KEEPALIVE int appTrain(const char* options) {
   return guarded([&] {
+    stopScoring();
     app.opt = optionsOf(options);
     app.model = Model{};
     app.scene = readColmapScene("/scene", app.opt.images, app.opt.eval, true);
@@ -128,14 +116,5 @@ EMSCRIPTEN_KEEPALIVE int appRender() {
     if (app.model.count) drawn = app.view->draw(app.model, app.sh_degree, app.opt, app.scene.radius);
   });
   return result ? result : drawn ? 0 : 2;
-}
-
-// Writes /model.ply: the standard layout for other tools, or InstantGS's own.
-EMSCRIPTEN_KEEPALIVE int appSave(int standard) {
-  return guarded([&] {
-    if (!app.model.count) throw std::runtime_error("there is no trained model yet");
-    const HostModel m = downloadModel(*app.ctx, app.model);
-    if (standard) saveStandardPly("/model.ply", m); else savePly("/model.ply", m);
-  });
 }
 }

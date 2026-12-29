@@ -12,13 +12,16 @@ export interface View {
   width: number; height: number;
 }
 
+/** Of a saved model: the layout that other tools read, or InstantGS's own, which is a third as large. */
+export type Format = 'standard' | 'instantgs';
+
 export type ToWorker =
   | { type: 'canvas'; canvas: OffscreenCanvas }                // once, first
   | { type: 'scene'; files: SceneFile[]; options: string[] }   // options as for `instantgs train`: ['--eval', '-r', '4']
   | { type: 'train'; options: string[] }
   | { type: 'stop' }                                           // keeps the model as it is then
   | { type: 'view'; view: View }                               // whenever the camera or the canvas size changes
-  | { type: 'save'; format: 'standard' | 'instantgs' };
+  | { type: 'save'; format: Format; file?: FileSystemFileHandle };  // file: write there, not into a Blob
 
 export interface SceneCamera { name: string; view: number[]; tanX: number; tanY: number }
 
@@ -29,5 +32,7 @@ export type FromWorker =
   | { type: 'progress'; phase: 'photos' | 'training'; done: number; total: number; gaussians: number }
   | { type: 'trained'; seconds: number; gaussians: number; peakBytes: number; stopped: boolean }
   | { type: 'saved'; name: string; data: Blob }
+  | { type: 'written'; name: string; bytes: number }           // saved into the file that the page passed
+  | { type: 'scores'; done: number; total: number; psnr: number; ssim: number }  // with --eval; means so far
   | { type: 'error'; message: string }
   | { type: 'log'; line: string };

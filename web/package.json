@@ -4,7 +4,8 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
-    "check": "tsc -p .",
+    "build": "vite build",
+    "check": "tsc -p . && node tests/twins.ts",
     "test": "node tests/gpu.test.ts && node --experimental-wasm-jspi tests/run.ts",
     "test:chrome": "node tests/run.ts --chrome"
   },

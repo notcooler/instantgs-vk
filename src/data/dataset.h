@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -58,9 +59,13 @@ struct HostModel {
 };
 void savePly(const std::string& path, const HostModel& m);   // upstream format: int8 f_rest + f_rest_exponent element
 void saveStandardPly(const std::string& path, const HostModel& m);  // float32 3DGS layout, unit quaternions
+// The bytes of saveStandardPly or savePly in pieces of at most 16 MB. rows(begin, n) returns that part of the model.
+void streamPly(size_t count, bool standard, const std::function<HostModel(size_t, size_t)>& rows,
+               const std::function<void(const void*, size_t)>& write);
 HostModel loadPly(const std::string& path);                  // upstream format or plain 3DGS float PLY
 void uploadModel(Context& ctx, const HostModel& h, Model& model);    // render-only model
 HostModel downloadModel(Context& ctx, const Model& model);
+HostModel downloadModel(Context& ctx, const Model& model, size_t begin, size_t count);  // some of its Gaussians
 
 // CPython's random.Random(seed). Upstream seeds it with 0 per scene and draws, in this order: shuffle(train indices),
 // shuffle(test indices) in Scene.__init__ (done by cmdTrain), then the camera batches.

@@ -26,10 +26,10 @@ add_library(igs STATIC ${SOURCES} ${ROOT}/src/core/primitives.cpp ${ROOT}/src/co
 add_dependencies(igs version)
 target_include_directories(igs PUBLIC ${ROOT}/src ${ROOT}/third_party src)
 target_compile_options(igs PUBLIC -fwasm-exceptions PRIVATE -Wall)
-target_link_options(igs PUBLIC -fwasm-exceptions -sJSPI -sMODULARIZE -sEXPORT_ES6 -sINVOKE_RUN=0 -sENVIRONMENT=web,worker,node
+target_link_options(igs PUBLIC -fwasm-exceptions -sJSPI -sMODULARIZE -sEXPORT_ES6 -sINVOKE_RUN=0
   -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=4MB
-  -lnodefs.js -lworkerfs.js)
-set(PROGRAM_OPTIONS -sEXPORTED_RUNTIME_METHODS=callMain,ENV,FS,HEAPU8,NODEFS,WORKERFS)
+  -lworkerfs.js)
+set(PROGRAM_OPTIONS -sENVIRONMENT=web,worker,node -lnodefs.js -sEXPORTED_RUNTIME_METHODS=callMain,ENV,FS,HEAPU8,NODEFS,WORKERFS)
 
 # The command-line program, for tests and measurements.
 file(GLOB CLI_SOURCES CONFIGURE_DEPENDS ${ROOT}/src/cli/*.cpp)
@@ -39,10 +39,37 @@ target_link_options(instantgs PRIVATE ${PROGRAM_OPTIONS})
 
 # The module behind the page.
 file(GLOB APP_SOURCES CONFIGURE_DEPENDS src/app*.cpp)
-add_executable(app ${APP_SOURCES} ${ROOT}/src/cli/session.cpp)
+add_executable(app ${APP_SOURCES} ${ROOT}/src/cli/session.cpp ${ROOT}/src/cli/score.cpp)
 target_link_libraries(app PRIVATE igs)
-target_link_options(app PRIVATE --no-entry
-  -sJSPI_EXPORTS=appOpen,appScene,appTrain,appRender,appSave -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8,WORKERFS)
+target_link_options(app PRIVATE --no-entry -sENVIRONMENT=web,worker
+  -sJSPI_EXPORTS=appOpen,appScene,appTrain,appRender,appSave,appScore -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8,WORKERFS)
+
+# The licenses of what app.js and app.wasm contain besides this project, for the page. Texts from the toolchain in use.
+set(SYSTEM_LIB ${EMSCRIPTEN_ROOT_PATH}/system/lib)
+file(READ ${ROOT}/third_party/stb/stb_image.h STB)
+string(FIND "${STB}" "This software is available under 2 licenses" at REVERSE)
+if(at EQUAL -1)
+  message(FATAL_ERROR "stb_image.h has no license text")
+endif()
+string(SUBSTRING "${STB}" ${at} -1 STB)
+string(REGEX REPLACE "-+[\r\n]*\\*/[\r\n]*$" "" STB "${STB}")
+set(NOTICES "The page contains parts of the following software. This project's own license is in LICENSE.txt.\n")
+function(add_notice name text)
+  set(NOTICES "${NOTICES}\n\n==== ${name} ====\n\n${text}" PARENT_SCOPE)
+endfunction()
+add_notice("stb_image, stb_image_write (image files)" "${STB}")
+foreach(entry "Emscripten (runtime)|${EMSCRIPTEN_ROOT_PATH}/LICENSE" "musl (C library)|${SYSTEM_LIB}/libc/musl/COPYRIGHT"
+        "libc++ (C++ library)|${SYSTEM_LIB}/libcxx/LICENSE.TXT" "libc++abi|${SYSTEM_LIB}/libcxxabi/LICENSE.TXT"
+        "libunwind|${SYSTEM_LIB}/libunwind/LICENSE.TXT" "compiler-rt|${SYSTEM_LIB}/compiler-rt/LICENSE.TXT")
+  string(REPLACE "|" ";" entry "${entry}")
+  list(GET entry 0 name)
+  list(GET entry 1 path)
+  file(READ ${path} text)
+  add_notice("${name}" "${text}")
+endforeach()
+add_notice("dlmalloc (memory allocation)" "Written by Doug Lea and released to the public domain (CC0 1.0).\n")
+string(REPLACE "\r" "" NOTICES "${NOTICES}")
+file(WRITE ${CMAKE_BINARY_DIR}/THIRD_PARTY_NOTICES.txt "${NOTICES}")
 
 file(GLOB TESTS CONFIGURE_DEPENDS ${ROOT}/tests/*.cpp)
 foreach(t ${TESTS})

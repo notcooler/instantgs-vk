@@ -110,13 +110,17 @@ PlyFile readPly(const std::string& path) {
   return out;
 }
 
-bool writePly(const std::string& path, const std::vector<PlyElement>& elements, bool create_only) {
+static std::string plyHeader(const std::vector<PlyElement>& elements) {
   std::string header = "ply\nformat binary_little_endian 1.0\n";
   for (auto& e : elements) {
     header += "element " + e.name + " " + std::to_string(e.count) + "\n";
     for (auto& p : e.properties) header += "property " + std::string(kTypes[p.type].name) + " " + p.name + "\n";
   }
-  header += "end_header\n";
+  return header + "end_header\n";
+}
+
+bool writePly(const std::string& path, const std::vector<PlyElement>& elements, bool create_only) {
+  const std::string header = plyHeader(elements);
   const std::string staged = path + "." + std::to_string(processId()) + ".tmp";
   std::unique_ptr<FILE, int (*)(FILE*)> f(fopen(staged.c_str(), "wb"), &fclose);
   bool ok = f && fwrite(header.data(), 1, header.size(), f.get()) == header.size();
@@ -152,7 +156,7 @@ static void saveModelPly(const std::string& path, const std::vector<PlyElement>&
   if (!writePly(path, elements, false)) throw std::runtime_error("cannot write " + path);
 }
 
-void saveStandardPly(const std::string& path, const HostModel& m) {
+static std::vector<PlyElement> standardElements(const HostModel& m) {
   std::vector<std::pair<std::string, int>> properties;
   for (auto n : {"x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"}) properties.push_back({n, kFloat});
   for (auto& n : restNames()) properties.push_back({n, kFloat});
@@ -175,10 +179,10 @@ void saveStandardPly(const std::string& path, const HostModel& m) {
     for (int k = 0; k < 4; ++k) *d++ = norm > 0 ? q[k] / norm : float(k == 0);
     memcpy(v.data.data() + i * v.stride, row, sizeof row);
   }
-  saveModelPly(path, {std::move(v)});
+  return {std::move(v)};
 }
 
-void savePly(const std::string& path, const HostModel& m) {
+static std::vector<PlyElement> packedElements(const HostModel& m, const std::string& name) {
   std::vector<std::pair<std::string, int>> properties;
   const auto add = [&](std::initializer_list<const char*> names) {
     for (auto n : names) properties.push_back({n, kFloat});
@@ -203,7 +207,7 @@ void savePly(const std::string& path, const HostModel& m) {
         const uint32_t bits = std::bit_cast<uint32_t>(largest);
         const int e = std::max(int(bits >> 23) - 127 - ((bits & 0x7fffff) <= 0x7e0000 ? 6 : 5), kMinExponent);
         const int column = channel * 15 + c;
-        if (!std::isfinite(largest) || e > 127) throw std::runtime_error(path + ": SH coefficients must be finite");
+        if (!std::isfinite(largest) || e > 127) throw std::runtime_error(name + ": SH coefficients must be finite");
         x.data[b * kShRest + column] = uint8_t(int8_t(e));
         scale[column] = std::ldexp(1.0f, -e);
       }
@@ -220,7 +224,31 @@ void savePly(const std::string& path, const HostModel& m) {
       put(&m.rotation[i * 4], 4);
     }
   }
-  saveModelPly(path, {std::move(v), std::move(x)});
+  return {std::move(v), std::move(x)};
+}
+
+void saveStandardPly(const std::string& path, const HostModel& m) { saveModelPly(path, standardElements(m)); }
+
+void savePly(const std::string& path, const HostModel& m) { saveModelPly(path, packedElements(m, path)); }
+
+void streamPly(size_t count, bool standard, const std::function<HostModel(size_t, size_t)>& rows,
+               const std::function<void(const void*, size_t)>& write) {
+  constexpr size_t kRows = 2048 * kBlock;  // a multiple of kBlock, so that the exponents are those of the whole model
+  std::vector<uint8_t> exponents;
+  for (size_t begin = 0; begin == 0 || begin < count; begin += kRows) {
+    const HostModel m = rows(begin, std::min(kRows, count - begin));
+    const auto part = standard ? standardElements(m) : packedElements(m, "the model");
+    if (!begin) {
+      auto whole = part;
+      whole[0].count = count;
+      if (!standard) whole[1].count = (count + kBlock - 1) / kBlock;
+      const std::string header = plyHeader(whole);
+      write(header.data(), header.size());
+    }
+    if (count) write(part[0].data.data(), part[0].data.size());
+    if (!standard) exponents.insert(exponents.end(), part[1].data.begin(), part[1].data.end());
+  }
+  if (!exponents.empty()) write(exponents.data(), exponents.size());
 }
 
 HostModel loadPly(const std::string& path) {

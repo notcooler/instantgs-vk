@@ -2,6 +2,7 @@
 import factory from '../build/app.js';
 import { Gpu } from '../src/gpu.ts';
 import { Presenter } from '../src/present.ts';
+import { Output } from './output.ts';
 import type { FromWorker, ToWorker, View } from './protocol.ts';
 
 const files = import.meta.glob('../shaders/**/*.wgsl', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -12,6 +13,7 @@ const log = (line: string) => send({ type: 'log', line });
 const MAX_AGE = 100;  // ms after which a picture is drawn again although the camera has not moved, while training
 let module: any, presenter: Presenter | undefined, view: View | undefined, stopping = false, training = false;
 let moved = false, drawn = 0, jobs = Promise.resolve();
+let output: Output | undefined, scoring = 0;  // number of the run whose photos are being scored
 
 const gpu = new Gpu(sources, () => module.HEAPU8);
 const host = {
@@ -26,6 +28,7 @@ const host = {
     new Int32Array(buffer, (at >>> 0) + 84, 2).set([view.width, view.height]);
     return true;
   },
+  write: (at: number, bytes: number) => output!.write(module.HEAPU8.slice(at >>> 0, (at >>> 0) + (bytes >>> 0))),
   present: (color: number, width: number, height: number) => presenter?.present(color, width, height),
 };
 
@@ -47,6 +50,13 @@ function renderSoon() {
   });
 }
 
+/** Scores the held-out photos after training, one per job, so that other jobs need not wait for all of them. */
+function score(id: number, photo = 0) {
+  run(async () => {
+    if (id === scoring && await call('appScore', ['number'], [photo]) === 0) score(id, photo + 1);
+  });
+}
+
 function mount(scene: (ToWorker & { type: 'scene' })['files']) {
   const { FS, WORKERFS } = module;
   if (FS.analyzePath('/scene').exists) FS.unmount('/scene'); else FS.mkdir('/scene');
@@ -62,18 +72,22 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       });
       break;
     case 'scene':
+      ++scoring;
       run(async () => { mount(data.files); await call('appScene', ['string'], [data.options.join('\n')]); });
       break;
-    case 'train':
+    case 'train': {
+      const id = ++scoring;
       run(async () => {
         stopping = false;
         training = true;
-        await call('appTrain', ['string'], [data.options.join('\n')]);
+        const failed = await call('appTrain', ['string'], [data.options.join('\n')]);
         training = false;
         moved = true;
         renderSoon();
+        if (!failed) score(id);
       });
       break;
+    }
     case 'stop': stopping = true; break;
     case 'view':
       view = data.view;
@@ -82,10 +96,10 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       break;
     case 'save':
       run(async () => {
-        if (await call('appSave', ['number'], [data.format === 'standard' ? 1 : 0])) return;
-        const bytes = module.FS.readFile('/model.ply');
-        module.FS.unlink('/model.ply');
-        send({ type: 'saved', name: data.format === 'standard' ? 'model.ply' : 'point_cloud.ply', data: new Blob([bytes]) });
+        output = new Output(data.format, data.file);
+        const failed = await call('appSave', ['number'], [data.format === 'standard' ? 1 : 0]);
+        const result = await output.close(!failed);
+        if (result) send(result);
       });
   }
 };
