@@ -67,6 +67,15 @@ npm pack ./dist-package
 npm install ./instantgs-web-<version>.tgz
 ```
 
+Release tags publish it to npm from `ci.yml`, after the GitHub release and without a stored token; a tag like
+`v1.2.3-beta.1` goes to the npm tag `next`. This needs two things once, by an owner of the package:
+
+1. Publish the first version by hand, because npm has no settings for a package that does not exist:
+   `npm publish <URL of the .tgz in the GitHub release> --access public`.
+2. On npmjs.com, in the package's settings under Trusted Publisher, add GitHub Actions with user `notcooler`, repository
+   `instantgs-vk`, workflow `ci.yml`, no environment, and allow `npm publish`. Do this just before the next release:
+   npm drops the setting if nothing is published with it within 2 days.
+
 ## Test
 
 In `web`, after the build:
