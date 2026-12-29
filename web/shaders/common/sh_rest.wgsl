@@ -1,6 +1,12 @@
 #include "common/packed.wgsl"
 #include "common/gaussian.wgsl"
-// Needs the parameter  sh_rest: [u32]. Rest coefficient k (0..14) of a Gaussian.
+// Rest coefficient k (0..14) of a Gaussian. Needs this parameter:
+//   #if PACKED
+//     sh_rest: [u32]
+//   #else
+//     sh_rest: [f32]
+//   #endif
+#if PACKED
 fn shRestAt(gaussian: u32, k: i32) -> vec3f {
   let base = gaussian * REST_WORDS;
   let i = u32(k) * 3u;
@@ -13,6 +19,12 @@ fn shRestAt(gaussian: u32, k: i32) -> vec3f {
   return vec3f(f32(extractBits(codes, 0u, 8u)), f32(extractBits(codes, 8u, 8u)), f32(extractBits(codes, 16u, 8u))) *
          pow2i(exponent);
 }
+#else
+fn shRestAt(gaussian: u32, k: i32) -> vec3f {
+  let i = gaussian * 45u + u32(k) * 3u;
+  return vec3f(sh_rest[i], sh_rest[i + 1u], sh_rest[i + 2u]);
+}
+#endif
 
 struct ShColor { rgb: vec3f, clamp_bits: u32 }
 // Colour of a Gaussian at pos seen from campos. clamp_bits: bit c set if channel c was negative and clamped to 0.

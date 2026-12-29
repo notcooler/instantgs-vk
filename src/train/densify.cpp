@@ -21,8 +21,7 @@ std::vector<Field> parameterFields(Model& m) {
 }
 std::vector<Field> momentFields(Model& m) {
   const uint32_t pair = m.packed ? 1 : 2, sh = m.packed ? 1 : 4;
-  return {{&m.adam.xyz, 3 * pair}, {&m.adam.sh, kShStateRows * sh}, {&m.adam.opacity, pair},
-          {&m.adam.scaling, 3 * pair}, {&m.adam.rotation, 4 * pair}};
+  return {{&m.adam.geometry, kGeometryMoments * pair}, {&m.adam.sh, kShStateRows * sh}};
 }
 std::vector<Field> statisticFields(Model& m) {
   return {{&m.stats.densification, 3}, {&m.stats.freq, 3}, {&m.stats.probe_slot, 1}};
@@ -237,7 +236,7 @@ struct Densifier::Impl {
         const Buffer& keys_alt = tmp("prune_keys_alt", n);
         const Buffer& ids = tmp("prune_ids", n);
         const Buffer& ids_alt = tmp("prune_ids_alt", n);
-        c.dispatch("densify/prune_score", Score{m.stats.densification, m.g.opacity, m.adam.opacity, prune, protect,
+        c.dispatch("densify/prune_score", Score{m.stats.densification, m.g.opacity, m.adam.geometry, prune, protect,
             keys, ids, count(kIneligible), n, m.moments_zeroed_step, iteration, std::log2(float(opt.adam_beta2)),
             float(opt.prune_min_opacity), 1.0e-6f}, groups(n, kLocal), 1, 1, packedSpec(m.packed));
         const bool swapped = prim.sort(c, keys, keys_alt, ids, ids_alt, {n}, 0, 32);

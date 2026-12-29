@@ -1,4 +1,5 @@
-// Port of shaders/common/packed.glsl, which explains the formats. The web version always trains packed.
+// Port of shaders/common/packed.glsl, which explains the formats.
+@id(7) override PACKED: u32 = 0u;
 const REST_WORDS = 12u;
 const ROOT_MIN_EXPONENT = -44;  // smaller roots are far below adam_eps and become 0
 

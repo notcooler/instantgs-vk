@@ -8,6 +8,7 @@ constexpr int kMaxBatchViews = 8;
 constexpr int kTileW = 16, kTileH = 8;
 constexpr int kShRest = 45;        // floats per Gaussian
 constexpr int kShStateRows = 16;   // DC + 15 rest coefficients
+constexpr int kGeometryMoments = 11, kOpacityMoment = 10;
 
 struct GpuCamera {                 // 112 bytes, scalar
   float view[16];                  // column-major world->camera (p_cam = view * vec4(p,1)), +z forward, y down (COLMAP)
@@ -32,10 +33,7 @@ struct GaussianBuffers {
 // Adam state. Pairs are (first moment, sqrt of second moment) exactly as upstream keeps them ("root").
 // Model::packed: every vec2 and every SH vec4 becomes one uint (shaders/common/packed.glsl).
 struct AdamBuffers {
-  Buffer xyz;        // vec2[3]
-  Buffer opacity;    // vec2
-  Buffer scaling;    // vec2[3]
-  Buffer rotation;   // vec2[4]
+  Buffer geometry;   // vec2[11]: xyz 0-2, scaling 3-5, rotation 6-9, opacity 10 (kGeometryMoments)
   Buffer sh;         // vec4[16]: per coefficient (0 = DC) rgb first moments + shared root
 };
 

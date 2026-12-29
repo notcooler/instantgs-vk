@@ -280,9 +280,10 @@ struct Column { const char* name; Buffer* buffer; int width; std::vector<float> 
 std::vector<Column> floatColumns(const Cpu& c, Model& m) {
 #define COL(b, w, e) {#b, &m.b, w, column<float>(c, w, [](const Gauss& a, int k) -> float { (void)k; return e; })}
   return {COL(g.xyz, 3, a.xyz[k]), COL(g.scaling, 3, a.scaling[k]), COL(g.dc, 3, a.dc[k]), COL(g.opacity, 1, a.opacity),
-          COL(g.rotation, 4, a.rotation[k]), COL(g.sh_rest, 45, a.rest[k]), COL(adam.xyz, 6, a.m_xyz[k]),
-          COL(adam.scaling, 6, a.m_scaling[k]), COL(adam.opacity, 2, a.m_opacity[k]),
-          COL(adam.rotation, 8, a.m_rotation[k]), COL(adam.sh, 64, a.m_sh[k])};
+          COL(g.rotation, 4, a.rotation[k]), COL(g.sh_rest, 45, a.rest[k]),
+          COL(adam.geometry, 22, k < 6 ? a.m_xyz[k] : k < 12 ? a.m_scaling[k - 6] : k < 20 ? a.m_rotation[k - 12]
+                                                                                 : a.m_opacity[k - 20]),
+          COL(adam.sh, 64, a.m_sh[k])};
 #undef COL
 }
 std::vector<uint32_t> statWords(const Cpu& c) {

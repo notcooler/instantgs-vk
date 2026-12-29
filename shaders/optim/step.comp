@@ -11,9 +11,9 @@ layout(constant_id = 0) const uint VIEWS = 1;
 layout(constant_id = 1) const uint DEGREE = 0;
 
 layout(buffer_reference, scalar) buffer Params {
-  GateRef gate; Cameras cameras;
+  GateRef gate;
   V3F xyz; F32 opacity; V3F scaling; V4F rotation; V3F dc; F32 rest;
-  V2F m_xyz; V2F m_opacity; V2F m_scaling; V2F m_rotation; V4F m_sh;
+  V2F moments; V4F m_sh;         // AdamBuffers in src/train/types.h
   U32 visible; U32 clamped; ProjGradRef grads; V2F grads_abs;
   DensStatsRef stats;
   U32 counts;
@@ -25,16 +25,22 @@ layout(buffer_reference, scalar) buffer Params {
   float scale_reg, entropy_weight, ema_weight;
   uint iteration;
   float limit, limit_sh;         // packed.glsl
+  GpuCamera cameras[8];
 };
 layout(push_constant) uniform PC { Params p; };
 
 uint g_step_hash;
 float dither(uint stream, uint i) { return roundingUniform(g_step_hash, stream, i); }
 
-vec2 loadMoment(V2F b, uint at) { return PACKED != 0u ? unpackMoment(U32(b).v[at], p.limit) : b.v[at]; }
-void storeMoment(V2F b, uint at, vec2 m, uint stream, uint i) {
-  if (PACKED != 0u) U32(b).v[at] = packMoment(m, p.limit, dither(stream, i));
-  else b.v[at] = m;
+const uint MOMENTS = 11u, M_XYZ = 0u, M_SCALING = 3u, M_ROTATION = 6u, M_OPACITY = 10u;
+vec2 loadMoment(uint i, uint k) {
+  const uint at = i * MOMENTS + k;
+  return PACKED != 0u ? unpackMoment(U32(p.moments).v[at], p.limit) : p.moments.v[at];
+}
+void storeMoment(uint i, uint k, vec2 m, uint stream) {
+  const uint at = i * MOMENTS + k;
+  if (PACKED != 0u) U32(p.moments).v[at] = packMoment(m, p.limit, dither(stream, i));
+  else p.moments.v[at] = m;
 }
 
 const float ENTROPY_CUTOFF = 1e-6, PENALTY_LIMIT = 10.0;
@@ -77,11 +83,11 @@ void storeRest(uint i, int values, float next[45], float largest[3]) {
 }
 
 void stepOpacity(uint i, float raw, float g, float entropy) {
-  vec2 m = loadMoment(p.m_opacity, i);
+  vec2 m = loadMoment(i, M_OPACITY);
   const float inv = advance(m, g);
   float next = raw - p.step_opacity * m.x * inv;
   if (entropy != 0.0) next -= p.lr_opacity * penalty(entropy, inv);
-  storeMoment(p.m_opacity, i, m, 80u, i);
+  storeMoment(i, M_OPACITY, m, 80u);
   p.opacity.v[i] = next;
   if (p.ema != 0u) p.ema_opacity.v[i] -= (next - raw) * p.ema_weight;
 }
@@ -114,7 +120,7 @@ void main() {
     DensificationStats s = p.stats.v[i];
     [[unroll]] for (uint v = 0u; v < VIEWS; ++v) {
       if ((views >> v & 1u) == 0u) continue;
-      const GpuCamera cam = p.cameras.v[v];
+      const GpuCamera cam = p.cameras[v];
       s.grad_accum += length(ndcMeanGrad(grads[v].mean, cam));
       s.grad_accum_abs += length(ndcMeanGrad(p.grads_abs.v[v * p.count + i], cam));
       s.meta = (s.meta & 0xffff0000u) | ((s.meta + 1u) & 0xffffu);
@@ -153,7 +159,7 @@ void main() {
     mat3 grad_m = mat3(0.0);
     [[unroll]] for (uint v = 0u; v < VIEWS; ++v) {
       if ((views >> v & 1u) == 0u) continue;
-      const GpuCamera cam = p.cameras.v[v];
+      const GpuCamera cam = p.cameras[v];
       g_xyz += projectionBackward(grads[v], pos, scale, R, cam, grad_m);
       g_color[v] = maskClamped(grads[v].color, clampBits(p.clamped, v * p.count + i));
       const vec3 delta = pos - cam.campos;
@@ -196,27 +202,27 @@ void main() {
 
   vec3 next_xyz = pos, next_scaling = raw_scaling;
   [[unroll]] for (int k = 0; k < 3; ++k) {
-    vec2 m = loadMoment(p.m_xyz, i * 3u + k);
+    vec2 m = loadMoment(i, M_XYZ + k);
     const float inv = advance(m, g_xyz[k]);
     next_xyz[k] -= p.step_xyz * m.x * inv;
-    storeMoment(p.m_xyz, i * 3u + k, m, 64u + k, i);
+    storeMoment(i, M_XYZ + k, m, 64u + k);
   }
   p.xyz.v[i] = next_xyz;
   [[unroll]] for (int k = 0; k < 3; ++k) {
-    vec2 m = loadMoment(p.m_scaling, i * 3u + k);
+    vec2 m = loadMoment(i, M_SCALING + k);
     const float inv = advance(m, g_scaling[k]);
     next_scaling[k] -= p.step_scaling * m.x * inv;
     if (p.scale_reg != 0.0) next_scaling[k] -= p.lr_scaling * penalty(p.scale_reg * scale[k], inv);
-    storeMoment(p.m_scaling, i * 3u + k, m, 88u + k, i);
+    storeMoment(i, M_SCALING + k, m, 88u + k);
     if (p.ema != 0u) p.ema_scaling.v[i * 3u + k] -= (next_scaling[k] - raw_scaling[k]) * p.ema_weight;
   }
   p.scaling.v[i] = next_scaling;
   vec4 next_rotation = raw_rotation;
   [[unroll]] for (int k = 0; k < 4; ++k) {
-    vec2 m = loadMoment(p.m_rotation, i * 4u + k);
+    vec2 m = loadMoment(i, M_ROTATION + k);
     const float inv = advance(m, g_rotation[k]);
     next_rotation[k] -= p.step_rotation * m.x * inv;
-    storeMoment(p.m_rotation, i * 4u + k, m, 96u + k, i);
+    storeMoment(i, M_ROTATION + k, m, 96u + k);
   }
   p.rotation.v[i] = next_rotation;
   stepOpacity(i, raw_opacity, visible ? grad_opacity * (1.0 - alpha) * alpha : 0.0, entropy);

@@ -15,7 +15,8 @@ void main() {
   barrier();
   uint i = gl_GlobalInvocationID.x;
   if (i < p.n) {
-    float root = PACKED != 0u ? unpackRoot(U32(p.moments).v[i] & 0xffffu, 10) : p.moments.v[i].y;
+    uint at = i * 11u + 10u;  // the opacity in AdamBuffers::geometry
+    float root = PACKED != 0u ? unpackRoot(U32(p.moments).v[at] & 0xffffu, 10) : p.moments.v[at].y;
     int start = max(int(p.dens.v[i].meta >> 17), p.zeroed_step);
     float moment = root * root / (1.0 - exp2(float(max(p.step - start, 1)) * p.log2_beta2));
     float opacity = sigmoid(p.opacity.v[i]);

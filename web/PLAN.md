@@ -99,8 +99,8 @@ is done by `gpu.ts`, which Node and browsers run as it is; `shader.ts` assembles
 * Float adds use the compare-and-swap loop of `common/atomic_float.glsl`.
 * `pack2x16float` may round either way: port `packHalf`.
 * There is no `isinf`, and compilers may assume that infinities do not occur: test the bits.
-* The optimizer needs 21 buffers. Put the five Adam buffers in one allocation (21 → 17), the cameras in the uniform
-  block (16), and the gate next to the visible counts (15).
+* The optimizer needed 21 buffers. The four geometry moments now share a buffer, so do the two EMA residuals, and the
+  cameras are in the parameter block, in both versions. That leaves 16 with statistics, entropy and EMA all on.
 * Otherwise `docs/CONTRACT.md` applies: port formulas, constants and order exactly.
 
 ### Memory
@@ -146,8 +146,7 @@ Each owns its shader folders and nothing else. Changes to `common/` or the Conte
 | C | `densify`, `init` | 550 lines | `test_densify`, `test_init` |
 | D | `stats`, `eval/ssim` | 500 lines | `test_stats`, `test_metrics` without LPIPS |
 
-Known in advance: B's `optim/step` needs several buffers in one GPU allocation, which the Context cannot do yet. D's
-`freq_update` uses 11 buffers and one map per view, so it fits for up to 5 views (the default schedule draws 4).
+Known in advance: B's `optim/step` fits only if `#if` leaves out the buffers a variant does not use. D's `freq_update` uses 11 buffers and one map per view, so it fits for up to 5 views (the default schedule draws 4).
 
 A is the hardest and decides the speed, so it starts with forward, then backward.
 

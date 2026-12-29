@@ -1,5 +1,6 @@
 #include "train/optimizer.h"
 #include "train/packed.h"
+#include <algorithm>
 #include <cmath>
 
 namespace igs {
@@ -7,9 +8,9 @@ namespace igs {
 namespace {
 
 struct StepParams {
-  Addr gate, cameras;
+  Addr gate;
   Addr xyz, opacity, scaling, rotation, dc, rest;
-  Addr m_xyz, m_opacity, m_scaling, m_rotation, m_sh;
+  Addr moments, m_sh;
   Addr visible, clamped, grads, grads_abs, stats, counts, ema_opacity, ema_scaling;
   uint32_t count, sparse, collect_stats, ema;
   float beta1, beta2, eps, inv_bias2;
@@ -17,6 +18,7 @@ struct StepParams {
   float lr_opacity, lr_scaling, scale_reg, entropy_weight, ema_weight;
   uint32_t iteration;
   float limit, limit_sh;  // momentRatioLimit
+  GpuCamera cameras[kMaxBatchViews];
 };
 struct CountParams { Addr visible, counts; uint32_t count, views; };
 struct EmaParams { Addr gate, param, residual; uint32_t elements; float weight; };
@@ -43,7 +45,8 @@ struct Optimizer::Impl {
   TrainOptions opt;
   double extent;
   std::vector<IterationSettings> settings;
-  Buffer counts, ema_opacity, ema_scaling;
+  Buffer counts, ema_residuals;  // of opacity, then of scaling from ema_scaling on
+  Addr ema_scaling = 0;
   double ema_beta;
   int ema_start = -1, ema_segment = 1, ema_last = -1;  // EMA covers iterations ema_start + 1 .. ema_last
 
@@ -54,13 +57,12 @@ struct Optimizer::Impl {
   }
 
   void reserveEma(uint32_t capacity) {
-    if (ema_opacity.size >= DeviceSize(capacity) * 4 && ema_opacity) return;
-    ema_opacity = ctx.buffer(DeviceSize(capacity) * 4);
-    ema_scaling = ctx.buffer(DeviceSize(capacity) * 12);
+    if (!ema_residuals || ema_residuals.size < DeviceSize(capacity) * 16) ema_residuals = ctx.buffer(DeviceSize(capacity) * 16);
+    ema_scaling = ema_residuals.addr + DeviceSize(capacity) * 4;
   }
 
   void ema(Cmd& cmd, Model& m, const Buffer* gate, uint32_t mode, float weight) {
-    const EmaParams o{gate ? gate->addr : 0, m.g.opacity, ema_opacity, m.count, weight};
+    const EmaParams o{gate ? gate->addr : 0, m.g.opacity, ema_residuals, m.count, weight};
     const EmaParams s{gate ? gate->addr : 0, m.g.scaling, ema_scaling, m.count * 3, weight};
     dispatchElements(cmd, "optim/ema", o, o.elements, 256, {mode});
     dispatchElements(cmd, "optim/ema", s, s.elements, 256, {mode});
@@ -85,11 +87,10 @@ void Optimizer::step(Cmd& cmd, int iteration, Model& model, const RasterFrame& f
 
   StepParams p{};
   p.gate = gate;
-  p.cameras = cmd.pushArray(in.cameras);
+  std::copy(in.cameras.begin(), in.cameras.end(), p.cameras);
   p.xyz = model.g.xyz; p.opacity = model.g.opacity; p.scaling = model.g.scaling; p.rotation = model.g.rotation;
   p.dc = model.g.dc; p.rest = model.g.sh_rest;
-  p.m_xyz = model.adam.xyz; p.m_opacity = model.adam.opacity; p.m_scaling = model.adam.scaling;
-  p.m_rotation = model.adam.rotation; p.m_sh = model.adam.sh;
+  p.moments = model.adam.geometry; p.m_sh = model.adam.sh;
   p.visible = f.visible; p.clamped = f.clamped; p.grads = f.grads; p.grads_abs = f.grads_abs;
   p.count = model.count;
   p.sparse = set.use_sparse_adam;
@@ -132,7 +133,7 @@ void Optimizer::step(Cmd& cmd, int iteration, Model& model, const RasterFrame& f
     if (offset > 0 && in_segment == 0)
       s.ema(cmd, model, &gate, 0, float(std::pow(s.ema_beta, s.ema_segment)));
     p.ema = 1;
-    p.ema_opacity = s.ema_opacity; p.ema_scaling = s.ema_scaling;
+    p.ema_opacity = s.ema_residuals; p.ema_scaling = s.ema_scaling;
     p.ema_weight = float(std::pow(s.ema_beta, -in_segment));
     s.ema_last = iteration;
   }
@@ -146,8 +147,7 @@ void Optimizer::startEma(Cmd& cmd, int iteration, Model& model) {
   s.reserveEma(model.count);
   s.ema_start = s.ema_last = iteration;
   cmd.barrier();
-  cmd.fill(s.ema_opacity, 0);
-  cmd.fill(s.ema_scaling, 0);
+  cmd.fill(s.ema_residuals, 0);
   cmd.barrier();
 }
 

@@ -1,7 +1,8 @@
-// Turns a file of web/shaders into WGSL. The files are WGSL with four additions (see web/shaders/README.md):
+// Turns a file of web/shaders into WGSL. The files are WGSL with five additions (see web/shaders/README.md):
 //   params { src: [u32]  n: u32  w: f32 x 16 }   the C++ parameter struct, field by field
 //   src[i]                                       element i of a buffer of that block, offset included
 //   @id(0) override MODE: u32 = 0u;              specialization constant 0, replaced by a const
+//   #if MODE / #if !MODE / #else / #endif        keeps lines by the value of such a constant, params included
 //   #include "common/base.wgsl"                  once per shader
 // Bindings are generated: only buffers that the shader mentions, writable only if it writes them, atomic only if it
 // takes their address. Names that C++ points at the same GPU buffer share one binding where WebGPU demands it.
@@ -52,6 +53,32 @@ function include(name: string, sources: Map<string, string>, seen: Set<string>):
   if (text === undefined) throw new Error(`no shader file ${name}`);
   return text.replace(/\r/g, '').replace(/\/\/.*$/gm, '')
     .replace(/^[ \t]*#include "([^"]+)"[ \t]*$/gm, (_, file) => include(file, sources, seen));
+}
+
+const CONSTANT = /@id\((\d+)\)\s*override\s+(\w+)\s*:\s*(\w+)\s*=\s*([^;]+);/g;
+
+/** Drops the lines that #if excludes. */
+function select(text: string, spec: number[]): string {
+  const values = new Map<string, number>(), open: { keep: boolean; outer: boolean }[] = [];
+  for (const [, id, name, , value] of text.matchAll(CONSTANT)) values.set(name, spec[Number(id)] ?? parseFloat(value));
+  let keep = true;
+  const lines = text.split('\n').map(line => {
+    const m = /^\s*#(if|else|endif)\b\s*(!?)\s*(\w*)/.exec(line);
+    if (!m) return keep ? line : '';
+    if (m[1] === 'if') {
+      if (!values.has(m[3])) throw new Error(`#if needs a specialization constant, not ${m[3]}`);
+      open.push({ keep: (values.get(m[3]) !== 0) !== (m[2] === '!'), outer: keep });
+      keep &&= open.at(-1)!.keep;
+      return '';
+    }
+    const top = open.at(-1);
+    if (!top) throw new Error(`#${m[1]} without #if`);
+    if (m[1] === 'else') keep = top.outer && !top.keep;
+    else { keep = top.outer; open.pop(); }
+    return '';
+  });
+  if (open.length) throw new Error('#if without #endif');
+  return lines.join('\n');
 }
 
 /** Index of the bracket that closes the one at `open`. */
@@ -146,9 +173,9 @@ function rewrite(text: string, depths: Map<string, number>, replace: (name: stri
   return out + text.slice(done);
 }
 
-export function parse(name: string, sources: Map<string, string>): Template {
+export function parse(name: string, sources: Map<string, string>, spec: number[] = []): Template {
   try {
-    let body = include(`${name}.wgsl`, sources, new Set());
+    let body = select(include(`${name}.wgsl`, sources, new Set()), spec);
     const at = /^\s*params\s*\{/m.exec(body);
     if (!at) throw new Error('no params block');
     const open = at.index + at[0].length - 1, end = closing(body, open);
@@ -254,7 +281,7 @@ export function assemble(t: Template, groups: number[], spec: number[]): string 
       return `${name}_store(u32(${index}), ${value})`;
     }
     return element(slots[0], index) + (a.store ? `${a.store.op} ${a.store.value}` : '');
-  }).replace(/@id\((\d+)\)\s*override\s+(\w+)\s*:\s*(\w+)\s*=\s*([^;]+);/g, (_, id, constant, type, value) =>
+  }).replace(CONSTANT, (_, id, constant, type, value) =>
     `const ${constant}: ${type} = ${id < spec.length ? `${type}(${spec[id]}u)` : value};`);
 
   const block = uniformFields(t.fields, structs);

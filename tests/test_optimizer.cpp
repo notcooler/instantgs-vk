@@ -117,8 +117,7 @@ struct Scene {
     model.g.dc = pick(11, 3); model.g.sh_rest = pick(kP, 45);
     model.packed = packed;
     auto zeros = [&](int words) { return ctx.bufferFrom(std::vector<uint32_t>(size_t(n) * words)); };
-    model.adam.xyz = zeros(6); model.adam.opacity = zeros(2); model.adam.scaling = zeros(6);
-    model.adam.rotation = zeros(8); model.adam.sh = zeros(64);
+    model.adam.geometry = zeros(2 * kGeometryMoments); model.adam.sh = zeros(64);
     if (packed) {  // start the reference from the same decoded codes
       std::vector<uint32_t> words(size_t(n) * kPackedRestWords);
       for (uint32_t i = 0; i < n; ++i) {
@@ -161,8 +160,12 @@ struct Scene {
       all.insert(all.end(), v.begin(), v.end());
     };
     add(model.g.xyz, 3); add(model.g.scaling, 3); add(model.g.rotation, 4); add(model.g.opacity, 1); add(model.g.dc, 3);
-    add(model.g.sh_rest, 45); add(model.adam.xyz, 6); add(model.adam.scaling, 6); add(model.adam.rotation, 8);
-    add(model.adam.opacity, 2); add(model.adam.sh, 64); add(model.stats.densification, 3);
+    add(model.g.sh_rest, 45);
+    const auto moments = ctx.read<float>(model.adam.geometry, size_t(n) * 2 * kGeometryMoments);
+    for (auto [first, size] : {std::pair{0, 3}, {3, 3}, {6, 4}, {kOpacityMoment, 1}})  // one attribute after another
+      for (size_t i = 0; i < n; ++i)
+        for (int k = 0; k < 2 * size; ++k) all.push_back(moments[(i * kGeometryMoments + first) * 2 + k]);
+    add(model.adam.sh, 64); add(model.stats.densification, 3);
     return all;
   }
 };

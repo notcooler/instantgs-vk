@@ -12,7 +12,9 @@ Same names, formulas and order as `/shaders`. Read `docs/CONTRACT.md` and the sh
 * `tensor: [f32] x 4` is a table of buffers, read as `tensor[level][i]`. The same goes for buffers in nested structs.
 * A buffer whose elements are passed with `&` is atomic in that shader: read it with `atomicLoad(&hist[i])`.
 * `@id(0) override MODE: u32 = 0u;` is specialization constant 0. It becomes a `const`.
-* `#include "common/base.wgsl"`, once per shader.
+* `#if MODE`, `#if !MODE`, `#else`, `#endif` on lines of their own keep or drop lines, also in `params`, by whether such a
+  constant is zero. Use them to leave out buffers that a variant does not need, and for `PACKED` (id 7) element types.
+* `#include "common/base.wgsl"`, once per shader and not inside `#if`.
 
 Bindings are generated for the buffers that a shader mentions, includes counted. So a helper that reads a buffer belongs
 in a file that only the shaders with that buffer include.

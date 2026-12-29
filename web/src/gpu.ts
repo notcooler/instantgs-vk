@@ -235,11 +235,14 @@ export class Gpu {
   /** Binds everything. `before` runs once the written buffers are known and before the pass is needed. */
   #prepare(name: string, params: number, bytes: number, spec: number, specs: number, written: number[] = [],
            before = () => {}): GPUComputePassEncoder {
-    let t = this.#templates.get(name);
-    if (!t) this.#templates.set(name, t = parse(name, this.#sources));
+    const heap = this.#heap(), memory = new DataView(heap.buffer, heap.byteOffset);
+    const constants = Array.from({ length: specs }, (_, i) => memory.getUint32((spec >>> 0) + 4 * i, true));
+    const source = `${name}|${constants}`;
+    let t = this.#templates.get(source);
+    if (!t) this.#templates.set(source, t = parse(name, this.#sources, constants));
     if (t.bytes !== bytes)
       throw new Error(`shader ${name}: its params block has ${t.bytes} bytes, the C++ struct ${bytes}`);
-    const heap = this.#heap(), view = new DataView(heap.buffer, heap.byteOffset + (params >>> 0), bytes);
+    const view = new DataView(heap.buffer, heap.byteOffset + (params >>> 0), bytes);
 
     const size = Math.max(16, Math.ceil(t.words / 4) * 16), block = this.#reserve(size, UNIFORM_ALIGN);
     const words = new Uint32Array(block.data.buffer, block.at, size / 4), buffers: number[] = [];
@@ -251,10 +254,8 @@ export class Gpu {
       words[s.to] = offset / unit(s.type);
       buffers.push(id);
     }
-    const constants = Array.from({ length: specs }, (_, i) =>
-      new DataView(heap.buffer, heap.byteOffset).getUint32((spec >>> 0) + 4 * i, true));
     const groups = groupSlots(t, buffers, this.#limit);
-    const key = `${name}|${constants}|${groups}`;
+    const key = `${source}|${groups}`;
     let program = this.#programs.get(key);
     if (!program) this.#programs.set(key, program = this.#build(t, groups, constants, size));
 

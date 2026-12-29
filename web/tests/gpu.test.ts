@@ -170,6 +170,14 @@ console.error = () => {};
   known = gpu.messages.length;
 }
 console.error = silent;
+{
+  const text = '@id(1) override A: u32 = 0u;\nparams { x: [u32]\n#if A\n y: [u32]\n#endif\n}\nfn main() {\n#if !A\n x[0] = 1u;\n' +
+    '#else\n y[0] = 1u;\n#endif\n}';
+  const slots = (spec: number[]) => parse('t/x', new Map([['t/x.wgsl', text]]), spec).slots.map(s => s.name);
+  check('#if', [slots([]), slots([5, 0]), slots([0, 1])], [['x'], ['x'], ['y']]);
+  failsWith('#if on something else', 'needs a specialization constant', () =>
+    parse('t/x', new Map([['t/x.wgsl', 'params { a: u32 }\n#if B\n#endif']])));
+}
 failsWith('unknown include', 'no shader file nope', () =>
   parse('t/x', new Map([['t/x.wgsl', '#include "nope"\nparams { a: u32 }']])));
 failsWith('vec parameter', 'use f32, u32, i32', () => parse('t/x', new Map([['t/x.wgsl', 'params { a: vec2f }']])));
@@ -187,7 +195,15 @@ sources.set('t/common.wgsl', `
 #include "common/sh_rest.wgsl"
 #include "common/cameras.wgsl"
 #include "common/atomic_float.wgsl"
-params { cams: [vec4f]  sh_rest: [u32]  out: [u32] }
+params {
+  cams: [vec4f]
+#if PACKED
+  sh_rest: [u32]
+#else
+  sh_rest: [f32]
+#endif
+  out: [u32]
+}
 @compute @workgroup_size(1) fn main() {
   let cam = camera(0u);
   let c = shColor(vec3f(1.0), 0u, 3, vec3f(1.0, 2.0, 3.0), cam.campos);
@@ -203,7 +219,9 @@ params { cams: [vec4f]  sh_rest: [u32]  out: [u32] }
 {
   const c = await device(new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 0, 0, 0, 0])),
     r = await device(new Uint32Array(12)), o = await device(new Uint32Array(4));
-  check('common files compile', await run('t/common', [{ buffer: c }, { buffer: r }, { buffer: o }]), 'ok');
+  for (const packed of [0, 1])
+    check(`common files compile, packed ${packed}`,
+      await run('t/common', [{ buffer: c }, { buffer: r }, { buffer: o }], 1, [0, 0, 0, 0, 0, 0, 0, packed]), 'ok');
 }
 for (const name of [...sources.keys()].filter(f => /^(?!common|t\/)/.test(f) && /@compute/.test(sources.get(f)!))) {
   const t = parse(name.replace('.wgsl', ''), sources);
