@@ -6,7 +6,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -29,7 +29,7 @@ jobs:
       SDK_VERSION: 1.4.304.0
       SDK_SHA256: 6a25ee4f2fa880eee3e1b3ac47ac93d10ac1ba459cca3bbbdad049f42d5469f5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install the Vulkan SDK (for glslc)
         shell: pwsh
         run: |

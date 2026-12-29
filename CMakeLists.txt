@@ -92,7 +92,7 @@ if(INSTANTGS_VIEWER)
   file(GLOB VIEWER_SOURCES CONFIGURE_DEPENDS src/viewer/*.cpp third_party/imgui/*.cpp third_party/imgui/backends/*.cpp)
   target_sources(instantgs PRIVATE ${VIEWER_SOURCES})
   target_include_directories(instantgs PRIVATE third_party/imgui third_party/imgui/backends)
-  target_compile_definitions(instantgs PRIVATE INSTANTGS_VIEWER IMGUI_IMPL_VULKAN_USE_VOLK)
+  target_compile_definitions(instantgs PRIVATE INSTANTGS_VIEWER IMGUI_IMPL_VULKAN_USE_VOLK GLFW_INCLUDE_NONE)
   target_link_libraries(instantgs PRIVATE glfw)
 endif()
 

@@ -1,4 +1,5 @@
 // Every density event against an independent, sequential CPU implementation of the upstream rules.
+#include <bit>
 #include <algorithm>
 #include <array>
 #include <cmath>
