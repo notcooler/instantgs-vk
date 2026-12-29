@@ -185,7 +185,7 @@ function showScene(message: Of<'scene'>) {
 
 function bytesFor(r: string) {
   const bytes = r === '-1' ? scene?.estimateBytes : scene?.estimates?.find(e => String(e.resolution) === r)?.bytes;
-  return bytes && bytes * presets[settings().preset].memory;
+  return bytes;
 }
 const budget = () => Number(field('budget').value) * 2 ** 30;
 
