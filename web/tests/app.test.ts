@@ -61,7 +61,8 @@ const decodeInPage = (photos: { name: string; lens: Lens; bytes?: number[] }[], 
     const { PhotoPool } = await import(/* @vite-ignore */ '/app/decode.ts' as string);
     const chosen = [...(document.querySelector('#folder') as HTMLInputElement).files!];
     const pool = new PhotoPool(photos.map(({ name, lens, bytes }) => ({ name, lens, file: bytes
-      ? new Blob([new Uint8Array(bytes)]) : chosen.find(f => f.webkitRelativePath.endsWith(`/${name}`)) })), resolution, 4);
+      ? new Blob([new Uint8Array(bytes)]) : chosen.find(f => f.webkitRelativePath.endsWith(`/${name}`)) })),
+      resolution, 4);
     const out: string[] = [];
     for (const _ of photos) {
       const r = await pool.take();
@@ -104,11 +105,42 @@ async function checkDecoding() {
     broken.slice(1, 3).join('; '));
 }
 
+/** A worker of its own gets the scene with one photo broken, then with one missing. */
+async function checkBrokenScenes() {
+  const [broken, missing] = await page.evaluate(async () => {
+    const { pickedFiles, sceneFiles } = await import(/* @vite-ignore */ '/app/loading.ts' as string);
+    const { files } = sceneFiles(pickedFiles((document.querySelector('#folder') as HTMLInputElement).files!)).scenes[0];
+    const worker = new Worker('/app/worker.ts?worker_file&type=module', { type: 'module' });
+    const answer = (last: string) => new Promise<string>(resolve => {
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'error') resolve(data.message); else if (data.type === last) resolve(`only ${last}`);
+      };
+    });
+    const canvas = new OffscreenCanvas(64, 64);
+    worker.postMessage({ type: 'canvas', canvas }, [canvas]);
+    const at = files.findIndex((f: any) => f.path.startsWith('images/')) + 40, victim = files[at];
+    const cut = { path: victim.path, file: new File([victim.file.slice(0, 30000)], 'cut.jpg') };
+    const out: string[] = [];
+    let next = answer('trained');
+    worker.postMessage({ type: 'scene', files: files.with(at, cut), options: [] });
+    worker.postMessage({ type: 'train', options: ['-r', '8'] });
+    out.push(`${victim.path}|${await next}`);
+    next = answer('scene');
+    worker.postMessage({ type: 'scene', files: files.toSpliced(at, 1), options: [] });
+    out.push(`${victim.path}|${await next}`);
+    worker.terminate();
+    return out;
+  });
+  const names = (text: string) => text.split('|')[1].includes(text.split('|')[0]);
+  check('names a broken photo when training', names(broken) && /cannot decode/.test(broken), broken.split('|')[1]);
+  check('names a missing photo', names(missing) && /^\S+\|1 of the \d+ photos/.test(missing), missing.split('|')[1]);
+}
+
 async function checkSceneFinding() {
   const find = (paths: string[], images?: string) => page.evaluate(async ({ paths, images }) => {
     const { sceneFiles } = await import(/* @vite-ignore */ '/app/loading.ts' as string);
     const { scenes, problem } = sceneFiles(paths.map(path => ({ path, file: new File([], 'x') })), images);
-    return { problem, scenes: scenes.map((s: any) => `${s.name}:${s.photos}:${s.files.map((f: any) => f.path).join()}`) };
+    return { problem, scenes: scenes.map((s: any) => `${s.name}:${s.photos}:${s.files.map((f: any) => f.path)}`) };
   }, { paths, images });
   const sparse = (root: string) => ['cameras', 'images', 'points3D'].map(f => `${root}sparse/0/${f}.bin`);
   const truck = [...sparse('tandt/truck/'),
@@ -152,12 +184,43 @@ async function checkSceneFinding() {
   check('takes a dropped folder', String(dropped) === String(photos), `${dropped} of ${photos} photos`);
 }
 
+/** What the worker told the page about loading and memory, after a whole training. */
+async function checkEvents() {
+  const events: any[] = await page.evaluate(() => (window as any).events);
+  const sceneEvent = events.find(e => e.type === 'scene'), trained = events.findLast(e => e.type === 'trained');
+  const last = events.findLastIndex(e => e.phase === 'photos' && !e.done);
+  const photos = events.slice(last).filter(e => e.phase === 'photos');
+  check('reports every photo', photos.length === photos[0].total + 1 && photos.every((e, i) => e.done === i),
+    `${photos.at(-1).done} of ${photos[0].total}`);
+  const { estimateBytes, estimates } = sceneEvent, MiB = (b: number) => Math.round(b / 2 ** 20);
+  check('estimates the GPU memory', Math.abs(estimateBytes / trained.peakBytes - 1) < 0.15 &&
+    estimates.map((e: any) => e.resolution).join() === '1,2,4,8' &&
+    estimates.slice(1).every((e: any, i: number) => e.bytes < estimates[i].bytes && e.width < estimates[i].width),
+    `${MiB(estimateBytes)} MiB, used ${MiB(trained.peakBytes)}; ${estimates.map((e: any) => MiB(e.bytes))}`);
+}
+
 try {
+  await page.addInitScript(() => {  // keeps what the worker sends
+    const events: object[] = (window as any).events = [], Original = Worker;
+    window.Worker = class extends Original {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (/worker/.test(String(url)) && !events.length)
+          this.addEventListener('message', ({ data }) => {
+            if (/scene|progress|trained/.test(data.type)) events.push(data);
+          });
+      }
+    };
+  });
   await page.goto(url ?? `${server!.resolvedUrls!.local[0]}`);
   await until(/version/, 20);
   await page.locator('#folder').setInputFiles(scene);
   check('reads the scene', /photos/.test(await until(/photos/, 20)), await status());
-  if (!url) { await checkDecoding(); await checkSceneFinding(); }  // these need the TypeScript files
+  if (!url) {  // these need the TypeScript files
+    await checkDecoding();
+    await checkBrokenScenes();
+    await checkSceneFinding();
+  }
   await page.locator('#train').click();
   await until(/photos [1-9]/, 20);
   await page.locator('#stop').click();
@@ -168,6 +231,7 @@ try {
   const during = await picture('during');
   check('shows a picture while training', during.spread > 10, JSON.stringify(during));
   const text = await until(/Trained/, 90);
+  await checkEvents();
   check('trains', !/stopped/.test(text), text);
   await page.waitForTimeout(300);
   const after = await picture('after');

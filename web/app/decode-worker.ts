@@ -17,7 +17,8 @@ async function decode({ row, name, file, resolution, lens }: DecodeJob): Promise
     if (!at) throw new Error(`${name}: not enough memory to decode this photo`);
     module.HEAPU8.set(bytes, at);
     const pixels = module.ccall('decodePhoto', 'number',
-      ['number', 'number', 'string', 'number', lens ? 'array' : 'number'], [at, bytes.length, name, resolution, lens ? new Uint8Array(new Float64Array(lens).buffer) : 0]) >>> 0;
+      ['number', 'number', 'string', 'number', lens ? 'array' : 'number'],
+      [at, bytes.length, name, resolution, lens ? new Uint8Array(new Float64Array(lens).buffer) : 0]) >>> 0;
     if (!pixels) throw new Error(module.UTF8ToString(module._decodeError()));
     const width: number = module._decodedWidth(), height: number = module._decodedHeight();
     return { row, width, height, pixels: module.HEAPU8.slice(pixels, pixels + width * height * 3) };

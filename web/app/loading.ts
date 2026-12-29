@@ -76,8 +76,8 @@ export function sceneFiles(chosen: Iterable<ChosenFile>, images = 'images'): Fou
       !has('cameras.bin') && `${sparse}cameras.bin`,
       !has('points3D.bin') && !has('points3D.ply') && `${sparse}points3D.bin`,
     ].filter(Boolean);
-    if (missing.length && (root || photos)) problems.push(`"${name}" is incomplete: ${missing.join(' and ')} is missing.`);
-    else if (!photos && !root) problems.push(ONLY_SPARSE);
+    if (!photos && !root) problems.push(ONLY_SPARSE);
+    else if (missing.length) problems.push(`"${name}" is incomplete: ${missing.join(' and ')} is missing.`);
     else if (!photos) problems.push(withoutPhotos(name, prefix.slice(0, -1), files));
     else scenes.push({ name, photos, files });
   }
