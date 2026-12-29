@@ -66,6 +66,17 @@ instantgs render -m output/truck
 instantgs view -m output/truck
 ```
 
+To use a model in SuperSplat, PlayCanvas, Spark or other 3DGS tools, export it. The saved `point_cloud.ply` has 8-bit SH
+coefficients in InstantGS's own layout, which other tools misread, some without an error.
+
+```bash
+instantgs export -m output/truck -o truck.ply
+```
+
+InstantGS trains with a screen-space filter and opacity compensation, so turn antialiasing on in the other renderer (in
+PlayCanvas `app.scene.gsplat.antiAlias = true`). Checked with the PlayCanvas engine 2.25.0 on eight held-out truck views:
+25.4 dB PSNR with it, 24.2 dB without, 25.9 dB in this renderer.
+
 LPIPS needs the VGG16 weights, which are not bundled. Convert them once; without them LPIPS is skipped.
 
 ```bash

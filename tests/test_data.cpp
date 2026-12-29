@@ -68,6 +68,18 @@ static int selfTest() {
   savePly(dir + "/again.ply", l);
   CHECK(readTextFile(dir + "/again.ply") == readTextFile(pointCloudPath(dir, 7)));
 
+  saveStandardPly(dir + "/standard.ply", m);
+  const HostModel s = loadPly(dir + "/standard.ply");
+  CHECK(s.xyz == m.xyz && s.opacity == m.opacity && s.scaling == m.scaling && s.dc == m.dc && s.sh_rest == m.sh_rest);
+  for (size_t i = 0; i < m.count; ++i) {
+    double dot = 0, mm = 0, ss = 0;
+    for (size_t k = i * 4; k < i * 4 + 4; ++k) {
+      dot += double(s.rotation[k]) * m.rotation[k]; mm += double(m.rotation[k]) * m.rotation[k];
+      ss += double(s.rotation[k]) * s.rotation[k];
+    }
+    CHECK(std::abs(ss - 1) < 1e-6 && std::abs(dot - std::sqrt(mm)) < 1e-6 * std::sqrt(mm));
+  }
+
   std::vector<uint8_t> rgb(7 * 5 * 3);
   std::iota(rgb.begin(), rgb.end(), uint8_t(3));
   writePng(dir + "/a.png", 7, 5, rgb.data());

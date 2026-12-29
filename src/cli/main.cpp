@@ -37,6 +37,7 @@ const char* kUsage =
     "  render   render and score a trained model   instantgs render -m output/truck\n"
     "  eval     train and score the 13 benchmark scenes (--preset quality for InstantGS Quality)\n"
     "  view     interactive viewer                 instantgs view -m output/truck\n"
+    "  export   write a standard 3DGS PLY          instantgs export -m output/truck -o truck.ply\n"
     "  lpips    convert the VGG and LPIPS weights that the LPIPS metric needs\n"
     "  bench    check this GPU and measure training speed (no data needed)\n"
     "  devices  list Vulkan devices\n\n"
@@ -48,7 +49,7 @@ int main(int argc, char** argv) {
   const std::map<std::string, std::function<int(const igs::Args&)>> commands{
       {"train", igs::cmdTrain}, {"render", igs::cmdRender}, {"eval", igs::cmdEval},
       {"view", igs::cmdView},   {"lpips", igs::cmdLpips},   {"bench", igs::cmdBench},
-      {"devices", devices}};
+      {"export", igs::cmdExport}, {"devices", devices}};
   igs::initConsole();
   const std::string name = argc > 1 ? argv[1] : "";
   if (name.empty() || name == "-h" || name == "--help" || name == "help") { fputs(kUsage, stdout); return name.empty() ? 2 : 0; }

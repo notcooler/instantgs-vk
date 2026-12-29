@@ -143,6 +143,38 @@ double PlyElement::value(size_t row, const PlyProperty& p) const {
   return scalar(data.data() + row * stride + p.offset, p.type);
 }
 
+static void saveModelPly(const std::string& path, const std::vector<PlyElement>& elements) {
+  const auto folder = std::filesystem::path(path).parent_path();
+  if (!folder.empty()) std::filesystem::create_directories(folder);
+  if (!writePly(path, elements, false)) throw std::runtime_error("cannot write " + path);
+}
+
+void saveStandardPly(const std::string& path, const HostModel& m) {
+  std::vector<std::pair<std::string, int>> properties;
+  for (auto n : {"x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2"}) properties.push_back({n, kFloat});
+  for (auto& n : restNames()) properties.push_back({n, kFloat});
+  for (auto n : {"opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"})
+    properties.push_back({n, kFloat});
+  PlyElement v = plyVertices(m.count, properties);
+  for (size_t i = 0; i < m.count; ++i) {
+    float row[62] = {};  // the normals stay zero, as in 3DGS
+    float* d = row;
+    const auto put = [&](const float* s, int n) { d = std::copy_n(s, n, d); };
+    put(&m.xyz[i * 3], 3);
+    d += 3;
+    put(&m.dc[i * 3], 3);
+    for (int channel = 0; channel < 3; ++channel)
+      for (int c = 0; c < 15; ++c) *d++ = m.sh_rest[i * kShRest + c * 3 + channel];
+    put(&m.opacity[i], 1);
+    put(&m.scaling[i * 3], 3);
+    const float* q = &m.rotation[i * 4];
+    const float norm = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    for (int k = 0; k < 4; ++k) *d++ = norm > 0 ? q[k] / norm : float(k == 0);
+    memcpy(v.data.data() + i * v.stride, row, sizeof row);
+  }
+  saveModelPly(path, {std::move(v)});
+}
+
 void savePly(const std::string& path, const HostModel& m) {
   std::vector<std::pair<std::string, int>> properties;
   const auto add = [&](std::initializer_list<const char*> names) {
@@ -185,9 +217,7 @@ void savePly(const std::string& path, const HostModel& m) {
       put(&m.rotation[i * 4], 4);
     }
   }
-  const auto folder = std::filesystem::path(path).parent_path();
-  if (!folder.empty()) std::filesystem::create_directories(folder);
-  if (!writePly(path, {std::move(v), std::move(x)}, false)) throw std::runtime_error("cannot write " + path);
+  saveModelPly(path, {std::move(v), std::move(x)});
 }
 
 HostModel loadPly(const std::string& path) {

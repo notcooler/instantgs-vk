@@ -45,6 +45,7 @@ struct HostModel {
   std::vector<float> xyz, opacity, scaling, rotation, dc, sh_rest;  // layouts of GaussianBuffers
 };
 void savePly(const std::string& path, const HostModel& m);   // upstream format: int8 f_rest + f_rest_exponent element
+void saveStandardPly(const std::string& path, const HostModel& m);  // float32 3DGS layout, unit quaternions
 HostModel loadPly(const std::string& path);                  // upstream format or plain 3DGS float PLY
 void uploadModel(Context& ctx, const HostModel& h, Model& model);    // render-only model
 HostModel downloadModel(Context& ctx, const Model& model);
