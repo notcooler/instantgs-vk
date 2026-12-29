@@ -110,4 +110,5 @@ jobs:
       - name: Publish
         run: |
           flags=(); [[ "$TAG" == *-* ]] && flags+=(--prerelease)
-          gh release create "$TAG" dist/* --verify-tag --title "instantgs $TAG" --generate-notes "${flags[@]}"
+          gh release create "$TAG" dist/* --verify-tag --title "instantgs-vk $TAG" --generate-notes "${flags[@]}" \
+            --notes "Vulkan port of [InstantGS](https://github.com/jonggul2/InstantGS) by Kim and Won, written by Claude and supervised by notcooler. Needs a GPU driver with Vulkan 1.3."

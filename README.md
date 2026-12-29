@@ -1,9 +1,15 @@
 # instantgs-vk
 
-[InstantGS](https://github.com/jonggul2/InstantGS) ("Redesigning 3D Gaussian Splatting for Subsecond Training",
-Kim and Won, 2026) recreated as **one self-contained Vulkan binary**: training, rendering, evaluation and the
-interactive viewer, with no CUDA, PyTorch or Python. It runs on any Vulkan 1.3 driver. Shaders, fonts and GLFW are
-inside the executable; the only things it needs at run time are libc and a Vulkan driver.
+**A Vulkan port of [InstantGS](https://github.com/jonggul2/InstantGS), written by Claude (Anthropic's AI) and supervised
+by [notcooler](https://github.com/notcooler).**
+
+> **The original work is InstantGS** by Kim and Won: "Redesigning 3D Gaussian Splatting for Subsecond Training" (2026),
+> <https://github.com/jonggul2/InstantGS>. The method, its algorithms and its default settings are theirs. If you use
+> this in research, cite their paper. This is an independent port, not an official release.
+
+The original runs on CUDA. This port is **one self-contained Vulkan binary**: training, rendering, evaluation and the
+interactive viewer, with no CUDA, PyTorch or Python. It runs on any Vulkan 1.3 driver. Shaders, fonts and GLFW are inside
+the executable; the only things it needs at run time are libc and a Vulkan driver.
 
 ## Build
 
@@ -183,4 +189,5 @@ Each GPU module is checked against an independent CPU implementation or finite d
 
 ## License
 
-Apache-2.0, as the original. Third-party code in `third_party/` keeps its own licenses.
+Apache-2.0, as [the original InstantGS](https://github.com/jonggul2/InstantGS), from which this is derived.
+Third-party code in `third_party/` keeps its own licenses.
