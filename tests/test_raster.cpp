@@ -208,10 +208,36 @@ double compare(const char* name, const std::vector<double>& got, const std::vect
   return r;
 }
 
+// Moves splats until no two are at nearly the same depth in any view: which one a GPU draws first then depends on how it
+// rounds, and both orders are right.
+void separateDepths(Host& h, const std::vector<GpuCamera>& cams) {
+  for (int pass = 0; pass < 100; ++pass) {
+    bool tied = false;
+    for (const GpuCamera& c : cams) {
+      std::vector<std::pair<double, uint32_t>> z;
+      for (uint32_t i = 0; i < h.n; ++i) {
+        const float* p = &h.xyz[i * 3];
+        z.push_back({double(c.view[2]) * p[0] + double(c.view[6]) * p[1] + double(c.view[10]) * p[2] + c.view[14], i});
+      }
+      std::sort(z.begin(), z.end());
+      for (size_t k = 1; k < z.size(); ++k)
+        if (z[k].first - z[k - 1].first < 5e-6 * std::fabs(z[k].first)) {
+          tied = true;
+          for (int a = 0; a < 3; ++a) h.xyz[z[k].second * 3 + a] += 1e-3f * float(1 + (z[k].second + a + pass) % 5);
+        }
+    }
+    if (!tied) return;
+  }
+  expect(false, "the scene has splats at the same depth");
+}
+
 void testForward(Context& ctx, const char* name, uint32_t n, float scale, int w, int h, int views, float mult,
                  int degree, bool packed = false) {
   printf("forward %s: %u gaussians, %dx%d, %d views, box %.2f\n", name, n, w, h, views, mult);
   Host host = randomScene(n, 7 + n, scale);
+  std::vector<GpuCamera> cams;
+  for (int v = 0; v < views; ++v) cams.push_back(orbit(0.8f * v, w, h));
+  separateDepths(host, cams);
   std::vector<uint32_t> words(n * kPackedRestWords);
   if (packed) for (uint32_t i = 0; i < n; ++i) {  // the reference uses the decoded values
     packRest(&host.rest[i * 45], &words[i * kPackedRestWords]);
@@ -222,7 +248,7 @@ void testForward(Context& ctx, const char* name, uint32_t n, float scale, int w,
   RasterInput in;
   in.model = &model; in.sh_degree = degree; in.compact_box_mult = mult; in.training = true; in.stats = true;
   in.background[0] = 0.3f; in.background[2] = 0.7f; in.extent = 3;
-  for (int v = 0; v < views; ++v) in.cameras.push_back(orbit(0.8f * v, w, h));
+  in.cameras = cams;
   Rasterizer r(ctx);
   r.reserve(n, views, w, h, true);
   ctx.run([&](Cmd& c) { r.forward(c, in); });
