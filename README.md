@@ -161,6 +161,17 @@ On truck the backward pass takes 42% of the GPU time, the tile sort 14%, blendin
 atomic float addition in buffers, so it runs the compare-and-swap shaders. The original's subsecond training time was
 measured on other hardware and is not claimed here. The nine Mip-NeRF 360 scenes have not been run.
 
+## Releases
+
+`instantgs --version` prints the version, which each build takes from the git tag. To publish one, tag a commit of main;
+CI builds and tests it, then creates the GitHub release with the Linux and Windows binaries:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+A tag such as `v0.2.0-rc1` becomes a pre-release.
+
 ## Tests
 
 ```bash

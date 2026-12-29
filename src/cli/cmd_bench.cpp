@@ -11,6 +11,7 @@
 #include "cli/score.h"
 #include "cli/session.h"
 #include "cli/synthetic.h"
+#include "core/version.h"
 #include "data/json.h"
 #include "eval/cpu_reference.h"
 
@@ -380,6 +381,7 @@ int cmdBench(const Args& a) {
   const BenchOptions o = parse(a);
   Json report = Json::object();
   report["format"] = Json::of(std::string("instantgs-bench-1"));
+  report["version"] = Json::of(std::string(kVersion));
 
   report["complete"] = Json::of(false);
   const auto save = [&] { replaceTextFile(o.output, report.dump(1) + "\n"); };

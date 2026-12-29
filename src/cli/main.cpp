@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include "cli/commands.h"
 #include "core/platform.h"
+#include "core/version.h"
 #include "core/vk.h"
 
 namespace {
@@ -31,7 +32,7 @@ int devices(const igs::Args&) {
 }
 
 const char* kUsage =
-    "instantgs: InstantGS 3D Gaussian Splatting training, evaluation and viewing on Vulkan\n\n"
+    "InstantGS: 3D Gaussian Splatting training, evaluation and viewing on Vulkan\n\n"
     "usage: instantgs <command> [options]\n\n"
     "  train    optimize a COLMAP scene            instantgs train -s data/tandt/truck -m output/truck --eval\n"
     "  render   render and score a trained model   instantgs render -m output/truck\n"
@@ -40,7 +41,8 @@ const char* kUsage =
     "  export   write a standard 3DGS PLY          instantgs export -m output/truck -o truck.ply\n"
     "  lpips    convert the VGG and LPIPS weights that the LPIPS metric needs\n"
     "  bench    check this GPU and measure training speed (no data needed)\n"
-    "  devices  list Vulkan devices\n\n"
+    "  devices  list Vulkan devices\n"
+    "  version  print the version (also --version)\n\n"
     "Every command accepts --help. Environment: INSTANTGS_DEVICE=<index>, INSTANTGS_VALIDATION=1, INSTANTGS_PROFILE=1,\n"
     "INSTANTGS_LPIPS=<weights file>.\n";
 }
@@ -52,7 +54,11 @@ int main(int argc, char** argv) {
       {"export", igs::cmdExport}, {"devices", devices}};
   igs::initConsole();
   const std::string name = argc > 1 ? argv[1] : "";
-  if (name.empty() || name == "-h" || name == "--help" || name == "help") { fputs(kUsage, stdout); return name.empty() ? 2 : 0; }
+  if (name == "version" || name == "--version" || name == "-V") { printf("instantgs %s\n", igs::kVersion); return 0; }
+  if (name.empty() || name == "-h" || name == "--help" || name == "help") {
+    printf("instantgs %s\n\n%s", igs::kVersion, kUsage);
+    return name.empty() ? 2 : 0;
+  }
   const auto it = commands.find(name);
   if (it == commands.end()) { fprintf(stderr, "instantgs: unknown command '%s'\n\n%s", name.c_str(), kUsage); return 2; }
   try {

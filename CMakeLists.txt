@@ -15,6 +15,7 @@ if(WIN32)
 endif()
 option(INSTANTGS_VIEWER "Build the interactive viewer into the binary" ON)
 option(INSTANTGS_TESTS "Build tests" OFF)
+set(INSTANTGS_VERSION "" CACHE STRING "Version to report; empty: from the git tag, at every build")
 
 find_program(GLSLC glslc HINTS $ENV{VULKAN_SDK}/Bin $ENV{VULKAN_SDK}/bin
              DOC "GLSL compiler from the Vulkan SDK or the glslc package" REQUIRED)
@@ -60,9 +61,17 @@ endif()
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/embedded.cpp
   COMMAND embed ${CMAKE_BINARY_DIR}/embedded.cpp ${SPV_MANIFEST} DEPENDS embed ${SPV_FILES} ${SPV_MANIFEST} VERBATIM)
 
+# ---- version ----
+add_custom_target(version BYPRODUCTS ${CMAKE_BINARY_DIR}/version.cpp
+  COMMAND ${CMAKE_COMMAND} -DVERSION=${INSTANTGS_VERSION} -DSOURCE=${CMAKE_SOURCE_DIR}
+          -DOUT=${CMAKE_BINARY_DIR}/version.cpp -P ${CMAKE_SOURCE_DIR}/cmake/version.cmake VERBATIM)
+set_source_files_properties(${CMAKE_BINARY_DIR}/version.cpp PROPERTIES GENERATED ON)
+
 # ---- library ----
 file(GLOB LIB_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/data/*.cpp src/raster/*.cpp src/train/*.cpp src/eval/*.cpp)
-add_library(igs STATIC ${LIB_SOURCES} ${CMAKE_BINARY_DIR}/embedded.cpp third_party/volk/volk.c)
+add_library(igs STATIC ${LIB_SOURCES} ${CMAKE_BINARY_DIR}/embedded.cpp ${CMAKE_BINARY_DIR}/version.cpp
+            third_party/volk/volk.c)
+add_dependencies(igs version)
 target_include_directories(igs PUBLIC src third_party third_party/volk third_party/vulkan-headers/include)
 target_link_libraries(igs PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 if(NOT MSVC)
