@@ -1,5 +1,4 @@
 // PLY files: COLMAP point clouds and trained models.
-#include <unistd.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -7,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include "core/platform.h"
 #include "data/dataset.h"
 #include "data/ply.h"
 
@@ -114,7 +114,7 @@ bool writePly(const std::string& path, const std::vector<PlyElement>& elements, 
     for (auto& p : e.properties) header += "property " + std::string(kTypes[p.type].name) + " " + p.name + "\n";
   }
   header += "end_header\n";
-  const std::string staged = path + "." + std::to_string(getpid()) + ".tmp";
+  const std::string staged = path + "." + std::to_string(processId()) + ".tmp";
   std::unique_ptr<FILE, int (*)(FILE*)> f(fopen(staged.c_str(), "wb"), &fclose);
   bool ok = f && fwrite(header.data(), 1, header.size(), f.get()) == header.size();
   for (auto& e : elements) ok = ok && fwrite(e.data.data(), 1, e.data.size(), f.get()) == e.data.size();

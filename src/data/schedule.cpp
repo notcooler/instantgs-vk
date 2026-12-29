@@ -62,7 +62,7 @@ const std::vector<OptionSpec>& optionSpecs() {
       {"freq_transmittance_threshold", "", &O::freq_transmittance_threshold},
       {"eta_high_threshold", "", &O::eta_high_threshold}, {"eta_low_threshold", "", &O::eta_low_threshold},
       {"no_sample_bbox_faces", "", &O::no_sample_bbox_faces}, {"compact_box_mult", "", &O::compact_box_mult},
-      {"quiet", "", &O::quiet}};
+      {"precision", "", &O::precision}, {"quiet", "", &O::quiet}};
   return specs;
 }
 
@@ -270,12 +270,15 @@ std::vector<RenderOptions> parseRenderArgs(const std::vector<std::string>& args)
 }
 
 void checkTrainOptions(const std::vector<TrainOptions>& jobs) {
+  for (const auto& o : jobs)
+    if (o.precision != "packed" && o.precision != "full")
+      throw std::runtime_error("argument --precision: must be packed or full, got '" + o.precision + "'");
   namespace fs = std::filesystem;
   std::vector<std::string> outputs;
   for (auto& o : jobs)
     if (!o.model_path.empty()) {
       auto p = fs::weakly_canonical(fs::absolute(o.model_path)).string();
-      while (p.size() > 1 && p.back() == '/') p.pop_back();
+      while (p.size() > 1 && (p.back() == '/' || p.back() == fs::path::preferred_separator)) p.pop_back();
       outputs.push_back(p);
     }
   check(std::set<std::string>(outputs.begin(), outputs.end()).size() == outputs.size(), "--model_path/-m",

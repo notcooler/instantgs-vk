@@ -6,12 +6,6 @@
 #include "train/loss.h"
 using namespace igs;
 
-__attribute__((weak)) float igs::pixelGradientScale(int pixels) {
-  int shift = -8;
-  for (int p = pixels; p > 1; p >>= 1) ++shift;
-  return float(1 << std::max(shift, 0));
-}
-
 static uint16_t toHalf(float f) {  // values in [2^-14, 2) or 0, truncated
   if (f < 6.2e-5f) return 0;
   int e; float m = std::frexp(f, &e);

@@ -23,8 +23,19 @@ layout(buffer_reference, scalar) buffer Params {
   float step_xyz, step_dc, step_opacity, step_scaling, step_rotation, step_sh;
   float lr_opacity, lr_scaling;  // raw rates of the penalties
   float scale_reg, entropy_weight, ema_weight;
+  uint iteration;
+  float limit, limit_sh;         // packed.glsl
 };
 layout(push_constant) uniform PC { Params p; };
+
+uint g_step_hash;
+float dither(uint stream, uint i) { return roundingUniform(g_step_hash, stream, i); }
+
+vec2 loadMoment(V2F b, uint at) { return PACKED != 0u ? unpackMoment(U32(b).v[at], p.limit) : b.v[at]; }
+void storeMoment(V2F b, uint at, vec2 m, uint stream, uint i) {
+  if (PACKED != 0u) U32(b).v[at] = packMoment(m, p.limit, dither(stream, i));
+  else b.v[at] = m;
+}
 
 const float ENTROPY_CUTOFF = 1e-6, PENALTY_LIMIT = 10.0;
 
@@ -40,20 +51,37 @@ float advance(inout vec2 m, float g) {
 }
 
 // One SH coefficient: three first moments and one root over the mean square of the channels. Returns the step.
-vec3 advanceSh(uint at, vec3 g, float step_size) {
-  vec4 m = p.m_sh.v[at];
+vec3 advanceSh(uint i, uint row, vec3 g, float step_size) {
+  const uint at = i * 16u + row;
+  vec4 m = PACKED != 0u ? unpackShMoment(U32(p.m_sh).v[at], p.limit_sh) : p.m_sh.v[at];
   m.xyz = m.xyz * p.beta1 + (1.0 - p.beta1) * g;
   m.w = sqrt(m.w * m.w * p.beta2 + (1.0 - p.beta2) * (1.0 / 3.0) * dot(g, g));
-  p.m_sh.v[at] = m;
+  if (PACKED != 0u) U32(p.m_sh).v[at] = packShMoment(m, p.limit_sh, dither(row, i));
+  else p.m_sh.v[at] = m;
   return step_size * m.xyz * (1.0 / (m.w * p.inv_bias2 + p.eps));
 }
 
+void storeRest(uint i, int values, float next[45], float largest[3]) {
+  uint words[REST_WORDS];
+  for (uint w = 0u; w < REST_WORDS; ++w) words[w] = 0u;
+  int exponent[3];
+  for (int b = 0; b < 3; ++b) {
+    exponent[b] = restExponent(largest[b]);
+    words[11] |= (uint(exponent[b]) & 0xffu) << (8 + 8 * b);
+  }
+  for (int k = 0; k < values; ++k) {
+    const int code = int(floor(next[k] * pow2i(-exponent[restBand(k)]) + dither(128u + uint(k), i)));
+    words[k >> 2] |= (uint(clamp(code, -127, 127)) & 0xffu) << (8 * (k & 3));
+  }
+  for (uint w = 0u; w < REST_WORDS; ++w) U32(p.rest).v[i * REST_WORDS + w] = words[w];
+}
+
 void stepOpacity(uint i, float raw, float g, float entropy) {
-  vec2 m = p.m_opacity.v[i];
+  vec2 m = loadMoment(p.m_opacity, i);
   const float inv = advance(m, g);
   float next = raw - p.step_opacity * m.x * inv;
   if (entropy != 0.0) next -= p.lr_opacity * penalty(entropy, inv);
-  p.m_opacity.v[i] = m;
+  storeMoment(p.m_opacity, i, m, 80u, i);
   p.opacity.v[i] = next;
   if (p.ema != 0u) p.ema_opacity.v[i] -= (next - raw) * p.ema_weight;
 }
@@ -63,6 +91,7 @@ void main() {
   const uint i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * gl_WorkGroupSize.x +
                  gl_LocalInvocationID.x;
   if (i >= p.count) return;
+  g_step_hash = pcgHashStep(p.iteration);
 
   uint views = 0u;
   [[unroll]] for (uint v = 0u; v < VIEWS; ++v) views |= uint(splatBit(p.visible, v * p.count + i)) << v;
@@ -137,6 +166,8 @@ void main() {
 
     if (DEGREE > 0u) {
       const int coefficients = shRestCount(int(DEGREE));
+      float next_rest[45];
+      float largest[3] = {0.0, 0.0, 0.0};
       for (int k = 0; k < coefficients; ++k) {
         const uint at = i * 45u + uint(k) * 3u;
         const vec3 c = shRestAt(p.rest, i, k);
@@ -146,39 +177,46 @@ void main() {
           g += shRestBasis(k, dir[v]) * g_color[v];
           g_dir[v] += shRestBasisGrad(k, dir[v]) * dot(c, g_color[v]);
         }
-        const vec3 next = c - advanceSh(i * 16u + uint(k) + 1u, g, p.step_sh);
-        p.rest.v[at] = next.x; p.rest.v[at + 1u] = next.y; p.rest.v[at + 2u] = next.z;
+        const vec3 next = c - advanceSh(i, uint(k) + 1u, g, p.step_sh);
+        if (PACKED != 0u) {
+          const int band = restBand(k * 3);
+          next_rest[k * 3] = next.x; next_rest[k * 3 + 1] = next.y; next_rest[k * 3 + 2] = next.z;
+          largest[band] = max(largest[band], max(abs(next.x), max(abs(next.y), abs(next.z))));
+        } else {
+          p.rest.v[at] = next.x; p.rest.v[at + 1u] = next.y; p.rest.v[at + 2u] = next.z;
+        }
       }
+      if (PACKED != 0u) storeRest(i, coefficients * 3, next_rest, largest);
       [[unroll]] for (uint v = 0u; v < VIEWS; ++v)
         if ((views >> v & 1u) != 0u) g_xyz += inv_length[v] * (g_dir[v] - dot(dir[v], g_dir[v]) * dir[v]);
     }
   }
 
-  p.dc.v[i] -= advanceSh(i * 16u, g_dc, p.step_dc);
+  p.dc.v[i] -= advanceSh(i, 0u, g_dc, p.step_dc);
 
   vec3 next_xyz = pos, next_scaling = raw_scaling;
   [[unroll]] for (int k = 0; k < 3; ++k) {
-    vec2 m = p.m_xyz.v[i * 3u + k];
+    vec2 m = loadMoment(p.m_xyz, i * 3u + k);
     const float inv = advance(m, g_xyz[k]);
     next_xyz[k] -= p.step_xyz * m.x * inv;
-    p.m_xyz.v[i * 3u + k] = m;
+    storeMoment(p.m_xyz, i * 3u + k, m, 64u + k, i);
   }
   p.xyz.v[i] = next_xyz;
   [[unroll]] for (int k = 0; k < 3; ++k) {
-    vec2 m = p.m_scaling.v[i * 3u + k];
+    vec2 m = loadMoment(p.m_scaling, i * 3u + k);
     const float inv = advance(m, g_scaling[k]);
     next_scaling[k] -= p.step_scaling * m.x * inv;
     if (p.scale_reg != 0.0) next_scaling[k] -= p.lr_scaling * penalty(p.scale_reg * scale[k], inv);
-    p.m_scaling.v[i * 3u + k] = m;
+    storeMoment(p.m_scaling, i * 3u + k, m, 88u + k, i);
     if (p.ema != 0u) p.ema_scaling.v[i * 3u + k] -= (next_scaling[k] - raw_scaling[k]) * p.ema_weight;
   }
   p.scaling.v[i] = next_scaling;
   vec4 next_rotation = raw_rotation;
   [[unroll]] for (int k = 0; k < 4; ++k) {
-    vec2 m = p.m_rotation.v[i * 4u + k];
+    vec2 m = loadMoment(p.m_rotation, i * 4u + k);
     const float inv = advance(m, g_rotation[k]);
     next_rotation[k] -= p.step_rotation * m.x * inv;
-    p.m_rotation.v[i * 4u + k] = m;
+    storeMoment(p.m_rotation, i * 4u + k, m, 96u + k, i);
   }
   p.rotation.v[i] = next_rotation;
   stepOpacity(i, raw_opacity, visible ? grad_opacity * (1.0 - alpha) * alpha : 0.0, entropy);

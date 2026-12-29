@@ -3,6 +3,7 @@
 #include <cmath>
 #include <map>
 #include "core/primitives.h"
+#include "train/packed.h"
 
 namespace igs {
 
@@ -15,12 +16,13 @@ constexpr uint32_t kNone = ~0u;
 struct Field { Buffer* buffer; uint32_t words; };
 
 std::vector<Field> parameterFields(Model& m) {
-  return {{&m.g.xyz, 3}, {&m.g.dc, 3}, {&m.g.sh_rest, uint32_t(kShRest)}, {&m.g.opacity, 1}, {&m.g.scaling, 3},
+  return {{&m.g.xyz, 3}, {&m.g.dc, 3}, {&m.g.sh_rest, uint32_t(m.packed ? kPackedRestWords : kShRest)}, {&m.g.opacity, 1}, {&m.g.scaling, 3},
           {&m.g.rotation, 4}};
 }
 std::vector<Field> momentFields(Model& m) {
-  return {{&m.adam.xyz, 6}, {&m.adam.sh, uint32_t(4 * kShStateRows)}, {&m.adam.opacity, 2}, {&m.adam.scaling, 6},
-          {&m.adam.rotation, 8}};
+  const uint32_t pair = m.packed ? 1 : 2, sh = m.packed ? 1 : 4;
+  return {{&m.adam.xyz, 3 * pair}, {&m.adam.sh, kShStateRows * sh}, {&m.adam.opacity, pair},
+          {&m.adam.scaling, 3 * pair}, {&m.adam.rotation, 4 * pair}};
 }
 std::vector<Field> statisticFields(Model& m) {
   return {{&m.stats.densification, 3}, {&m.stats.freq, 3}, {&m.stats.probe_slot, 1}};
@@ -142,13 +144,13 @@ struct Densifier::Impl {
     std::vector<GatherField> out;
     for (auto& f : parameterFields(m)) {
       const bool rest = f.buffer == &m.g.sh_rest;
-      out.push_back({f.buffer, f.words, rest ? coefficients * 3 : f.words, kCopy, rest});
+      out.push_back({f.buffer, f.words, rest && !m.packed ? coefficients * 3 : f.words, kCopy, rest});
     }
     return out;
   }
   void addMoments(Model& m, uint32_t coefficients, Mode mode, std::vector<GatherField>& out) {
     for (auto& f : momentFields(m))
-      out.push_back({f.buffer, f.words, f.buffer == &m.adam.sh ? (coefficients + 1) * 4 : f.words, mode});
+      out.push_back({f.buffer, f.words, f.buffer == &m.adam.sh ? (coefficients + 1) * (m.packed ? 1 : 4) : f.words, mode});
   }
 
   void zeroMoments(Cmd& c, Model& m) {
@@ -237,7 +239,7 @@ struct Densifier::Impl {
         const Buffer& ids_alt = tmp("prune_ids_alt", n);
         c.dispatch("densify/prune_score", Score{m.stats.densification, m.g.opacity, m.adam.opacity, prune, protect,
             keys, ids, count(kIneligible), n, m.moments_zeroed_step, iteration, std::log2(float(opt.adam_beta2)),
-            float(opt.prune_min_opacity), 1.0e-6f}, groups(n, kLocal));
+            float(opt.prune_min_opacity), 1.0e-6f}, groups(n, kLocal), 1, 1, packedSpec(m.packed));
         const bool swapped = prim.sort(c, keys, keys_alt, ids, ids_alt, {n}, 0, 32);
         c.dispatch("densify/prune_mark", Mark{swapped ? ids_alt : ids, count(kIneligible), prune, n,
             uint32_t(max_remove)}, groups(uint32_t(max_remove), kLocal));

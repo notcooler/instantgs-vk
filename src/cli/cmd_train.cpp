@@ -7,8 +7,7 @@
 #include "cli/commands.h"
 #include "cli/progress.h"
 #include "cli/score.h"
-#include "data/dataset.h"
-#include "train/trainer.h"
+#include "cli/session.h"
 
 namespace igs {
 namespace {
@@ -34,11 +33,7 @@ void trainScene(Context& ctx, TrainOptions opt) {
   rng.shuffle(scene.test);
   if (!opt.quiet) printf("Number of points at initialisation: %zu\nLoading %zu training cameras\n", scene.points.size(),
                          scene.train.size());
-  std::vector<std::string> paths;
-  for (int i : scene.train) paths.push_back(scene.cameras[i].image_path);
-  std::vector<Image> images = loadImages(paths, opt.resolution);
-  std::vector<TrainView> views;
-  for (size_t i = 0; i < scene.train.size(); ++i) views.push_back({scene.cameras[scene.train[i]], std::move(images[i])});
+  std::vector<TrainView> views = loadTrainViews(scene, scene.train, opt.resolution);
 
   Model model;
   ctx.peak_allocated = ctx.allocated;

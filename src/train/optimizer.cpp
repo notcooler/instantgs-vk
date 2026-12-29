@@ -1,4 +1,5 @@
 #include "train/optimizer.h"
+#include "train/packed.h"
 #include <cmath>
 
 namespace igs {
@@ -14,6 +15,8 @@ struct StepParams {
   float beta1, beta2, eps, inv_bias2;
   float step_xyz, step_dc, step_opacity, step_scaling, step_rotation, step_sh;
   float lr_opacity, lr_scaling, scale_reg, entropy_weight, ema_weight;
+  uint32_t iteration;
+  float limit, limit_sh;  // momentRatioLimit
 };
 struct CountParams { Addr visible, counts; uint32_t count, views; };
 struct EmaParams { Addr gate, param, residual; uint32_t elements; float weight; };
@@ -109,6 +112,12 @@ void Optimizer::step(Cmd& cmd, int iteration, Model& model, const RasterFrame& f
   p.scale_reg = set.scale_reg;
   p.entropy_weight = float(set.entropy_weight);
 
+  p.iteration = uint32_t(iteration);
+  if (model.packed) {
+    p.limit = float(momentRatioLimit(o.adam_beta1, o.adam_beta2, false));
+    p.limit_sh = float(momentRatioLimit(o.adam_beta1, o.adam_beta2, true));
+  }
+
   p.counts = s.counts;  // never null: drivers may read it speculatively
   if (p.entropy_weight != 0.0f) {
     cmd.fill(s.counts, 0);
@@ -127,7 +136,8 @@ void Optimizer::step(Cmd& cmd, int iteration, Model& model, const RasterFrame& f
     p.ema_weight = float(std::pow(s.ema_beta, -in_segment));
     s.ema_last = iteration;
   }
-  dispatchElements(cmd, "optim/step", p, model.count, 128, {views, uint32_t(in.sh_degree)});
+  dispatchElements(cmd, "optim/step", p, model.count, 128,
+                   packedSpec(model.packed, {views, uint32_t(in.sh_degree)}));
 }
 
 void Optimizer::startEma(Cmd& cmd, int iteration, Model& model) {

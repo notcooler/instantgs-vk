@@ -188,6 +188,7 @@ void Context::collect() {
 }
 
 Buffer Context::buffer(VkDeviceSize bytes, Mem mem) {
+  if (bytes > (VkDeviceSize(16) << 20)) collect();  // large: first free what finished work no longer uses
   Buffer b;
   b.ctx = this;
   b.size = std::max<VkDeviceSize>(16, (bytes + 15) & ~VkDeviceSize(15));
@@ -217,6 +218,11 @@ Buffer Context::buffer(VkDeviceSize bytes, Mem mem) {
           ai.memoryTypeIndex = i;
           r = vkAllocateMemory(device, &ai, nullptr, &b.memory);
           if (r != VK_SUCCESS) b.memory = VK_NULL_HANDLE;
+          else if (mem == Mem::Device && !f && !spilled &&
+                   !(mem_props.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+            spilled = true;
+            fprintf(stderr, "warning: GPU memory is full; continuing in system memory, which is much slower\n");
+          }
         }
   }
   if (!b.memory) {

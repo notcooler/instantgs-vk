@@ -7,7 +7,9 @@ inside the executable; the only things it needs at run time are libc and a Vulka
 
 ## Build
 
-Requires CMake 3.20, a C++20 compiler and `glslc`; the viewer also needs the X11 development headers.
+### Linux
+
+Requires CMake 3.21, a C++20 compiler and `glslc`; the viewer also needs the X11 development headers.
 
 ```bash
 sudo apt install cmake ninja-build g++ glslc libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
@@ -17,7 +19,28 @@ sudo apt install cmake ninja-build g++ glslc libx11-dev libxrandr-dev libxineram
 cmake -B build -G Ninja && ninja -C build instantgs
 ```
 
-The result is `build/instantgs`. `-DINSTANTGS_VIEWER=OFF` builds it without the viewer and X11;
+The result is `build/instantgs`.
+
+### Windows
+
+Install [CMake](https://cmake.org/download/), Visual Studio 2022 with "Desktop development with C++", and the
+[Vulkan SDK](https://vulkan.lunarg.com/sdk/home#windows), then open a new terminal in this folder:
+
+```bat
+cmake -B build
+```
+
+```bat
+cmake --build build --config Release --parallel
+```
+
+The result is `build\Release\instantgs.exe`, one file that needs only a GPU driver with Vulkan 1.3. MinGW-w64 (POSIX
+threads) works too, with `-G Ninja`. LPIPS weights are looked up beside the executable and in
+`%USERPROFILE%\.cache\instantgs`.
+
+### Options
+
+`-DINSTANTGS_VIEWER=OFF` builds it without the viewer and X11;
 `-DINSTANTGS_TESTS=ON` adds the `test_*` programs.
 
 ## Use
@@ -65,13 +88,33 @@ compatible in both directions.
 
 The CUDA execution machinery is replaced:
 
-* Gaussians and Adam state are float32. The original packs them into int8 and fp8 with stochastic rounding, so this
-  port uses more memory per Gaussian (about 580 bytes with state).
+* The training state is packed per Gaussian: `--precision packed` (default) stores SH values as int8 and Adam state in
+  16 to 32 bits per element, about 210 bytes per Gaussian; `--precision full` uses float32, about 580. The original's
+  packing shares exponents among 32 Gaussians, which needs a fixed subgroup size; this one stores first moments
+  relative to the root of the second moment, which bounds them (`shaders/common/packed.glsl`).
 * Kernels become compute shaders that get their buffers by device address. Launch graphs, tile splitting, cost-ordered
   tiles and backward buckets are not ported.
 * Splats are sorted by depth, then their tile pairs stably by tile; the resulting order is the original one.
 * When a step needs more tile pairs than allocated, a GPU latch stops all later updates and training replays from
   that step.
+
+## Test on your GPU
+
+One command checks that the GPU computes correct results and measures training speed. It needs no data:
+
+```bash
+instantgs bench
+```
+
+It compares renders with a CPU renderer, trains a small scene, then trains a built-in 980x546 scene in both
+precisions: a warm-up run that compiles the shaders, three timed runs and one profiled run. To measure a real scene:
+
+```bash
+instantgs bench -s data/tandt/truck --compact_box_mult 0.7 --lambda_dssim 1
+```
+
+Results also go to `bench_report.json`, which is updated after every run and names the GPU, driver and scene folder
+but no user or full path. `--check_only` stops after the checks; `instantgs bench --help` lists the rest.
 
 ## Results
 
@@ -91,7 +134,7 @@ The other 11 benchmark scenes have not been run, and the quality preset only on 
 ## Tests
 
 ```bash
-cmake -B build -G Ninja -DINSTANTGS_TESTS=ON && ninja -C build && for t in build/test_*; do $t || echo "FAILED $t"; done
+cmake -B build -G Ninja -DINSTANTGS_TESTS=ON && ninja -C build && ctest --test-dir build --output-on-failure
 ```
 
 Each GPU module is checked against an independent CPU implementation or finite differences.

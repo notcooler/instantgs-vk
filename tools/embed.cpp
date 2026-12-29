@@ -1,4 +1,4 @@
-// embed <out.cpp> <manifest>: manifest lines are "name path"; emits a table of 32-bit word arrays.
+// embed <out.cpp> <manifest>: manifest lines are "name path" (the path may hold spaces); emits a table of 32-bit word arrays.
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -13,7 +13,7 @@ int main(int argc, char** argv) {
   fprintf(out, "#include \"core/embedded.h\"\nnamespace igs {\n");
   std::string name, path, table;
   int n = 0;
-  while (manifest >> name >> path) {
+  while (manifest >> name && std::getline(manifest >> std::ws, path)) {
     std::ifstream f(path, std::ios::binary);
     std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
     if (bytes.empty()) { fprintf(stderr, "embed: cannot read %s\n", path.c_str()); return 1; }

@@ -1,5 +1,4 @@
 #include "data/json.h"
-#include <unistd.h>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -9,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
+#include "core/platform.h"
 
 namespace igs {
 
@@ -33,7 +33,7 @@ std::string readTextFile(const std::string& path) {
 }
 
 void replaceTextFile(const std::string& path, const std::string& text) {
-  const std::string staged = path + "." + std::to_string(getpid()) + ".tmp";
+  const std::string staged = path + "." + std::to_string(processId()) + ".tmp";
   {
     std::ofstream f(staged, std::ios::binary);
     f << text;

@@ -44,6 +44,7 @@ struct TrainOptions {
          eta_low_threshold = 0.1;
   bool no_sample_bbox_faces = false;
   double compact_box_mult = 1.0;
+  std::string precision = "packed";  // training state: "packed" (about 210 bytes per Gaussian) or "full" (580)
   uint64_t seed = 0;   // see utils/general_utils.py safe_state for what upstream seeds
 };
 

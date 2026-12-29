@@ -4,6 +4,7 @@
 #include <map>
 #include <stdexcept>
 #include "cli/commands.h"
+#include "core/platform.h"
 #include "core/vk.h"
 
 namespace {
@@ -37,6 +38,7 @@ const char* kUsage =
     "  eval     train and score the 13 benchmark scenes (--preset quality for InstantGS Quality)\n"
     "  view     interactive viewer                 instantgs view -m output/truck\n"
     "  lpips    convert the VGG and LPIPS weights that the LPIPS metric needs\n"
+    "  bench    check this GPU and measure training speed (no data needed)\n"
     "  devices  list Vulkan devices\n\n"
     "Every command accepts --help. Environment: INSTANTGS_DEVICE=<index>, INSTANTGS_VALIDATION=1, INSTANTGS_PROFILE=1,\n"
     "INSTANTGS_LPIPS=<weights file>.\n";
@@ -45,8 +47,9 @@ const char* kUsage =
 int main(int argc, char** argv) {
   const std::map<std::string, std::function<int(const igs::Args&)>> commands{
       {"train", igs::cmdTrain}, {"render", igs::cmdRender}, {"eval", igs::cmdEval},
-      {"view", igs::cmdView},   {"lpips", igs::cmdLpips},   {"devices", devices}};
-  setvbuf(stdout, nullptr, _IOLBF, 1 << 16);
+      {"view", igs::cmdView},   {"lpips", igs::cmdLpips},   {"bench", igs::cmdBench},
+      {"devices", devices}};
+  igs::initConsole();
   const std::string name = argc > 1 ? argv[1] : "";
   if (name.empty() || name == "-h" || name == "--help" || name == "help") { fputs(kUsage, stdout); return name.empty() ? 2 : 0; }
   const auto it = commands.find(name);

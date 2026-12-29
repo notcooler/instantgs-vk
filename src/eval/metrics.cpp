@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
+#include "core/platform.h"
 #include "eval/lpips_weights.h"
 
 namespace igs {
@@ -194,9 +195,8 @@ std::string findLpipsWeights() {
   std::error_code ec;
   if (const char* e = getenv("INSTANTGS_LPIPS"); e && *e) return e;
   std::vector<fs::path> candidates;
-  if (const fs::path exe = fs::read_symlink("/proc/self/exe", ec); !ec)
-    candidates.push_back(exe.parent_path() / "lpips_vgg.igs");
-  if (const char* home = getenv("HOME")) candidates.push_back(fs::path(home) / ".cache/instantgs/lpips_vgg.igs");
+  if (const fs::path folder = executableFolder(); !folder.empty()) candidates.push_back(folder / "lpips_vgg.igs");
+  if (const fs::path home = homeFolder(); !home.empty()) candidates.push_back(home / ".cache/instantgs/lpips_vgg.igs");
   for (const auto& c : candidates)
     if (fs::is_regular_file(c, ec)) return c.string();
   return "";

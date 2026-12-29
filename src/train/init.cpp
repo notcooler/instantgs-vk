@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include "core/primitives.h"
 #include "train/densify.h"
+#include "train/packed.h"
 
 namespace igs {
 
@@ -124,6 +125,7 @@ void initGaussians(Context& ctx, Model& model, const PointCloud& pcd, const Trai
   const int interval = opt.structure_densification_interval;
   const int first_structure = std::max(1, opt.densify_from_iter / interval + 1) * interval;
   const bool structure = first_structure < std::min(opt.densify_until_iter, opt.iterations);
+  model.packed = opt.precision == "packed" && canPack(opt.adam_beta1, opt.adam_beta2);
   model.probes = structure && opt.probe_split_ratio_threshold > 0.0;
   allocateModel(ctx, model, uint32_t(capacity), true);
   model.count = uint32_t(live);

@@ -1,0 +1,54 @@
+name: build
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build glslc mesa-vulkan-drivers vulkan-validationlayers \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+      - name: Build
+        run: cmake -B build -G Ninja -DINSTANTGS_TESTS=ON && ninja -C build
+      - name: Test on llvmpipe
+        env:
+          INSTANTGS_VALIDATION: 1
+        run: ctest --test-dir build --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instantgs-linux-x64
+          path: build/instantgs
+
+  windows:
+    runs-on: windows-latest
+    env:
+      SDK_VERSION: 1.4.304.0
+      SDK_SHA256: 6a25ee4f2fa880eee3e1b3ac47ac93d10ac1ba459cca3bbbdad049f42d5469f5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Vulkan SDK (for glslc)
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\vulkan-sdk.exe"
+          $url = "https://sdk.lunarg.com/sdk/download/$env:SDK_VERSION/windows/VulkanSDK-$env:SDK_VERSION-Installer.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:SDK_SHA256) { throw "Vulkan SDK checksum mismatch" }
+          $p = Start-Process -Wait -PassThru $installer -ArgumentList "--root", "C:\VulkanSDK", "--accept-licenses", "--default-answer", "--confirm-command", "install"
+          if ($p.ExitCode) { throw "Vulkan SDK installer failed: $($p.ExitCode)" }
+          "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+      - name: Build
+        run: |
+          cmake -B build -DINSTANTGS_TESTS=ON
+          cmake --build build --config Release --parallel
+      - name: Test without a GPU
+        env:
+          INSTANTGS_TEST_NO_GPU: 1
+        run: ctest --test-dir build -C Release -R test_data --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instantgs-windows-x64
+          path: build/Release/instantgs.exe

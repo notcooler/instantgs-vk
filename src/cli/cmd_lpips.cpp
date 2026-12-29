@@ -1,7 +1,7 @@
 #include <cstdio>
-#include <cstdlib>
 #include <stdexcept>
 #include "cli/commands.h"
+#include "core/platform.h"
 #include "eval/lpips_weights.h"
 
 namespace igs {
@@ -33,9 +33,9 @@ int cmdLpips(const Args& a) {
   }
   if (vgg.empty() || lin.empty()) { fprintf(stderr, "%serror: --vgg and --lin are required\n", kHelp); return 2; }
   if (out.empty()) {
-    const char* home = getenv("HOME");
-    if (!home) throw std::runtime_error("$HOME is not set; pass -o FILE");
-    out = std::string(home) + "/.cache/instantgs/lpips_vgg.igs";
+    const auto home = homeFolder();
+    if (home.empty()) throw std::runtime_error("no home folder found; pass -o FILE");
+    out = (home / ".cache/instantgs/lpips_vgg.igs").string();
   }
   writeLpips(out, readTorchLpips(vgg, lin), half);
   printf("Wrote %s\n", out.c_str());

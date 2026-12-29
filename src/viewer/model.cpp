@@ -45,7 +45,7 @@ std::string read_text(const std::string& path) {
 std::string abspath(const std::string& p) {
   fs::path a = fs::path(p).is_absolute() ? fs::path(p) : fs::current_path() / p;
   std::string s = a.lexically_normal().string();
-  while (s.size() > 1 && s.back() == '/') s.pop_back();
+  while (s.size() > 1 && (s.back() == '/' || s.back() == fs::path::preferred_separator)) s.pop_back();
   return s;
 }
 

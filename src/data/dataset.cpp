@@ -8,6 +8,7 @@
 #include "data/json.h"
 #include "data/options.h"
 #include "data/ply.h"
+#include "train/packed.h"
 
 namespace igs {
 namespace fs = std::filesystem;
@@ -249,7 +250,13 @@ HostModel downloadModel(Context& ctx, const Model& model) {
   get(model.g.scaling, h.scaling, 3);
   get(model.g.rotation, h.rotation, 4);
   get(model.g.dc, h.dc, 3);
-  get(model.g.sh_rest, h.sh_rest, kShRest);
+  if (!model.packed) {
+    get(model.g.sh_rest, h.sh_rest, kShRest);
+    return h;
+  }
+  const auto words = ctx.read<uint32_t>(model.g.sh_rest, h.count * kPackedRestWords);
+  h.sh_rest.resize(h.count * kShRest);
+  for (size_t i = 0; i < h.count; ++i) unpackRest(&words[i * kPackedRestWords], &h.sh_rest[i * kShRest]);
   return h;
 }
 

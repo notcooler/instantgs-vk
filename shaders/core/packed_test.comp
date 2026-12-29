@@ -1,0 +1,26 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common/base.glsl"
+#include "common/packed.glsl"
+// Test only: encodes and decodes n values with several dithers and reports mean and largest deviation.
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar) readonly buffer Params {
+  V4F moments; V4F mean; V4F worst; V2F pair_mean; V2F pair_worst; uint n, trials; float limit, limit_sh;
+};
+layout(push_constant) uniform PC { Params p; };
+void main() {
+  const uint i = gl_GlobalInvocationID.x;
+  if (i >= p.n) return;
+  const vec4 m = p.moments.v[i];
+  vec4 sum = vec4(0), worst = vec4(0);
+  vec2 pair_sum = vec2(0), pair_worst = vec2(0);
+  for (uint t = 0u; t < p.trials; ++t) {
+    const float u = roundingUniform(pcgHashStep(t), 3u, i);
+    const vec4 d = unpackShMoment(packShMoment(m, p.limit_sh, u), p.limit_sh) - m;
+    const vec2 e = unpackMoment(packMoment(m.xw, p.limit, u), p.limit) - m.xw;
+    sum += d; worst = max(worst, abs(d));
+    pair_sum += e; pair_worst = max(pair_worst, abs(e));
+  }
+  p.mean.v[i] = sum / float(p.trials); p.worst.v[i] = worst;
+  p.pair_mean.v[i] = pair_sum / float(p.trials); p.pair_worst.v[i] = pair_worst;
+}

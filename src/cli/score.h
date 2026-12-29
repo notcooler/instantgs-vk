@@ -16,7 +16,9 @@ struct ScoredViews {
 class ViewScorer {
 public:
   ViewScorer(Context& ctx, const Model& model, const TrainOptions& opt, double extent, bool skip_lpips, bool quiet);
-  ScoredViews run(const SceneInfo& scene, const std::vector<int>& cameras, const std::string& folder, bool score);
+  // targets: decoded images of `cameras`; null reads them from disk.
+  ScoredViews run(const SceneInfo& scene, const std::vector<int>& cameras, const std::string& folder, bool score,
+                  const std::vector<Image>* targets = nullptr);
 private:
   Context& ctx;
   const Model& model;

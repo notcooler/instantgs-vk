@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <random>
 #include "train/optimizer.h"
+#include "train/packed.h"
 using namespace igs;
 
 constexpr int kP = 14;   // xyz 0-2, scaling 3-5, rotation 6-9, opacity 10, dc 11-13; then 45 SH
@@ -80,7 +81,7 @@ struct Scene {
   std::vector<float> abs;
   uint32_t n;
 
-  Scene(Context& c, uint32_t count, int views, int degree) : ctx(c), cpu(count), n(count) {
+  Scene(Context& c, uint32_t count, int views, int degree, bool packed = false) : ctx(c), cpu(count), n(count) {
     in.model = &model;
     in.sh_degree = degree;
     for (int v = 0; v < views; ++v) {
@@ -114,9 +115,21 @@ struct Scene {
     model.g.xyz = pick(0, 3); model.g.scaling = pick(3, 3); model.g.rotation = pick(6, 4);
     model.g.opacity = pick(10, 1);
     model.g.dc = pick(11, 3); model.g.sh_rest = pick(kP, 45);
+    model.packed = packed;
     auto zeros = [&](int words) { return ctx.bufferFrom(std::vector<uint32_t>(size_t(n) * words)); };
     model.adam.xyz = zeros(6); model.adam.opacity = zeros(2); model.adam.scaling = zeros(6);
     model.adam.rotation = zeros(8); model.adam.sh = zeros(64);
+    if (packed) {  // start the reference from the same decoded codes
+      std::vector<uint32_t> words(size_t(n) * kPackedRestWords);
+      for (uint32_t i = 0; i < n; ++i) {
+        float rest[kShRest];
+        for (int k = 0; k < kShRest; ++k) rest[k] = float(cpu[i].p[kP + k]);
+        packRest(rest, &words[size_t(i) * kPackedRestWords]);
+        unpackRest(&words[size_t(i) * kPackedRestWords], rest);
+        for (int k = 0; k < kShRest; ++k) cpu[i].p[kP + k] = rest[k];
+      }
+      model.g.sh_rest = ctx.bufferFrom(words);
+    }
     std::vector<DensificationStats> st(n, {0, 0, 5u << 17});
     model.stats.densification = ctx.bufferFrom(st);
     gate = ctx.bufferFrom(std::vector<uint32_t>(4));
@@ -294,6 +307,42 @@ int main() {
     }
     check("densification accumulators", std::max(accum, accum_abs), 1e-5);
     check("densification metadata mismatches", !meta, 0);
+  }
+
+  puts("packed state, 4 views, degree 3, sparse, entropy, reg: 20 steps against the exact optimizer");
+  {
+    Scene s(ctx, 150, 4, 3, true);
+    CompiledSchedule sch;
+    IterationSettings set;
+    set.entropy_weight = 0.03; set.scale_reg = 1e-7f; set.sh_degree = 3;
+    sch.settings.assign(o.iterations + 1, set);
+    Optimizer opt(ctx, o, float(extent), sch);
+    for (int it = 1; it <= 20; ++it) {
+      s.randomGrads();
+      ctx.run([&](Cmd& m) { opt.step(m, it, s.model, s.f, s.in, s.gate); });
+      cpuStep(s, o, set, extent, it, nullptr, nullptr);
+    }
+    const int first[] = {0, 3, 6, 10, 11}, size[] = {3, 3, 4, 1, 3};
+    const double rate[] = {o.position_lr_init * extent, o.scaling_lr_init, o.rotation_lr_init, o.opacity_lr, o.feature_lr};
+    const Buffer* buffers[] = {&s.model.g.xyz, &s.model.g.scaling, &s.model.g.rotation, &s.model.g.opacity, &s.model.g.dc};
+    const char* names[] = {"xyz error / learning rate", "scaling error / learning rate", "rotation error / learning rate",
+                           "opacity error / learning rate", "DC error / learning rate"};
+    for (int g = 0; g < 5; ++g) {
+      const auto v = ctx.read<float>(*buffers[g], size_t(s.n) * size[g]);
+      double e = 0;
+      for (size_t i = 0; i < v.size(); ++i) e = std::max(e, std::abs(v[i] - s.cpu[i / size[g]].p[first[g] + i % size[g]]));
+      check(names[g], e / rate[g], g < 4 ? 0.05 : 0.5);
+    }
+    const auto words = ctx.read<uint32_t>(s.model.g.sh_rest, size_t(s.n) * kPackedRestWords);
+    double sum = 0, square = 0;
+    for (size_t i = 0; i < s.n; ++i) {
+      float rest[kShRest];
+      unpackRest(&words[i * kPackedRestWords], rest);
+      for (int k = 0; k < kShRest; ++k) { const double d = rest[k] - s.cpu[i].p[kP + k]; sum += d; square += d * d; }
+    }
+    const double count = s.n * kShRest, rms = std::sqrt(square / count);
+    check("SH rest rms error (one code is 7.8e-3 here)", rms, 1.2e-2);
+    check("SH rest mean error / its standard error", std::abs(sum / count) / (rms / std::sqrt(count)), 4);
   }
 
   puts("gate, replay and EMA (decay 0.5: 20-step segments, 30 steps)");

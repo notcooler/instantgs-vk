@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <bit>
 #include "core/primitives.h"
+#include "train/packed.h"
 
 namespace igs {
 
@@ -46,7 +47,9 @@ struct Rasterizer::Impl {
   explicit Impl(Context& c) : ctx(c), prims(c) {}
 
   void grow(Buffer& b, VkDeviceSize bytes) {
-    if (b.size < bytes) b = ctx.buffer(bytes);
+    if (b.size >= bytes) return;
+    b = Buffer{};  // release first: the old and new storage need not fit together
+    b = ctx.buffer(bytes);
   }
 
   void setPairs(uint32_t cap) {
@@ -140,7 +143,7 @@ void Rasterizer::forward(Cmd& cmd, const RasterInput& in) {
   cmd.fill(s.ranges, 0, 0, VkDeviceSize(tiles) * 8);
   if (in.training) cmd.fill(f.visible, 0, 0, VkDeviceSize(splats + 31) / 32 * 4);
   cmd.barrier();
-  cmd.dispatch("raster/project", p, groups(m.count, 256), views);
+  cmd.dispatch("raster/project", p, groups(m.count, 256), views, 1, packedSpec(m.packed));
 
   // Covered splats in (depth, index) order. Expanding them in this order and sorting the pairs stably by tile alone
   // gives upstream's (tile, depth, index) order without sorting pairs by depth.

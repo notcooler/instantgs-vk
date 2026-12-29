@@ -99,7 +99,9 @@ TrainResult trainModel(Context& ctx, Model& model, const TrainOptions& opt, cons
     draws.insert({int(batches[i].size()), t.height, t.width});
   }
   const auto reserve = [&] {
-    for (auto [n, h, w] : draws) { raster.reserve(model.capacity, n, w, h, true); loss.reserve(n, w, h); }
+    // Sized for the live Gaussians: they change only at density events, which come back here.
+    const uint32_t gaussians = std::min(model.capacity, model.count + model.count / 8);
+    for (auto [n, h, w] : draws) { raster.reserve(gaussians, n, w, h, true); loss.reserve(n, w, h); }
     optimizer.reserve(model.capacity);
   };
   reserve();

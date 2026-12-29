@@ -109,6 +109,7 @@ struct Context {
   bool float_atomics = false;       // else shaders including atomic_float.glsl use their CAS build automatically
   uint64_t submitted = 0;           // last submitted timeline value
   VkDeviceSize allocated = 0, peak_allocated = 0;
+  bool spilled = false;             // a device buffer had to be placed in system memory
   bool profile = false;
   std::map<std::string, double> zone_ms;
 

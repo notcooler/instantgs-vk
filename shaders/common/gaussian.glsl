@@ -42,6 +42,8 @@ vec4 quatToRotationBackward(vec4 q, mat3 g) {
               r2 * kxy + a2.x * sxz + a2.y * syz - 4.0 * q.w * (g[1][1] + g[0][0]));
 }
 
+#include "common/packed.glsl"
+
 int shRestCount(int degree) { return (degree + 1) * (degree + 1) - 1; }
 
 // Basis value of rest coefficient k (0..14) for the unit direction d.
@@ -89,6 +91,7 @@ vec3 shRestBasisGrad(int k, vec3 d) {
 }
 
 vec3 shRestAt(F32 rest, uint gaussian, int k) {
+  if (PACKED != 0u) return unpackRest(U32(rest), gaussian, k);
   uint i = gaussian * 45u + uint(k) * 3u;
   return vec3(rest.v[i], rest.v[i + 1u], rest.v[i + 2u]);
 }

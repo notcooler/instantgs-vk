@@ -25,7 +25,8 @@ std::map<std::string, double> ScoredViews::means() const {
 ViewScorer::ViewScorer(Context& ctx, const Model& model, const TrainOptions& opt, double extent, bool skip_lpips, bool quiet)
     : ctx(ctx), model(model), opt(opt), extent(extent), skip_lpips(skip_lpips), quiet(quiet), raster(ctx) {}
 
-ScoredViews ViewScorer::run(const SceneInfo& scene, const std::vector<int>& cameras, const std::string& folder, bool score) {
+ScoredViews ViewScorer::run(const SceneInfo& scene, const std::vector<int>& cameras, const std::string& folder, bool score,
+                            const std::vector<Image>* given) {
   if (score && !metrics) {
     const std::string weights = skip_lpips ? "" : findLpipsWeights();
     if (!skip_lpips && weights.empty())
@@ -58,7 +59,8 @@ ScoredViews ViewScorer::run(const SceneInfo& scene, const std::vector<int>& came
     const size_t end = std::min(cameras.size(), begin + kChunk);
     std::vector<std::string> paths;
     for (size_t i = begin; i < end; ++i) paths.push_back(scene.cameras[cameras[i]].image_path);
-    auto targets = loadImages(paths, opt.resolution);
+    auto targets = given ? std::vector<Image>(given->begin() + begin, given->begin() + end)
+                         : loadImages(paths, opt.resolution);
     for (size_t i = begin; i < end; ++i) {
       auto gt = std::make_shared<Image>(std::move(targets[i - begin]));
       auto image = std::make_shared<Image>();

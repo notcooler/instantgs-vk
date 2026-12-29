@@ -1,6 +1,7 @@
 // Without arguments: self-contained checks. With a mode: prints or writes values for tests/data_vs_reference.py.
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <numeric>
@@ -73,11 +74,13 @@ static int selfTest() {
   const auto images = loadImages({dir + "/a.png", dir + "/a.png"}, 1);
   CHECK(images[1].width == 7 && images[1].height == 5 && images[1].rgb == rgb);
 
-  Context ctx;
-  Model model;
-  uploadModel(ctx, m, model);
-  const HostModel d = downloadModel(ctx, model);
-  CHECK(d.count == m.count && d.sh_rest == m.sh_rest && d.rotation == m.rotation && d.opacity == m.opacity);
+  if (!getenv("INSTANTGS_TEST_NO_GPU")) {  // set on build machines without a Vulkan driver
+    Context ctx;
+    Model model;
+    uploadModel(ctx, m, model);
+    const HostModel d = downloadModel(ctx, model);
+    CHECK(d.count == m.count && d.sh_rest == m.sh_rest && d.rotation == m.rotation && d.opacity == m.opacity);
+  }
   std::filesystem::remove_all(dir);
   printf("data: %s\n", failures ? "FAIL" : "ok");
   return failures != 0;

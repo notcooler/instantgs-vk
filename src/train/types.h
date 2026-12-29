@@ -25,10 +25,12 @@ struct GaussianBuffers {
   Buffer scaling;    // vec3, log
   Buffer rotation;   // vec4, scalar first, unnormalized
   Buffer dc;         // vec3
-  Buffer sh_rest;    // float[45]: coefficient-major, rest[c * 3 + channel], c in 0..14 (NOT the PLY order)
+  Buffer sh_rest;    // float[45]: coefficient-major, rest[c * 3 + channel], c in 0..14 (NOT the PLY order);
+                     // Model::packed: uint[12], see shaders/common/packed.glsl
 };
 
 // Adam state. Pairs are (first moment, sqrt of second moment) exactly as upstream keeps them ("root").
+// Model::packed: every vec2 and every SH vec4 becomes one uint (shaders/common/packed.glsl).
 struct AdamBuffers {
   Buffer xyz;        // vec2[3]
   Buffer opacity;    // vec2
@@ -54,6 +56,7 @@ struct Model {
   uint32_t count = 0, capacity = 0;
   uint32_t probe_slots = 0;        // used probe slots
   int moments_zeroed_step = 0;     // upstream TrainingStorage::moments_zeroed_step
+  bool packed = false;             // storage of sh_rest and of the Adam state
   bool probes = true;              // upstream: probe_split_ratio_threshold decides
   GaussianBuffers g;
   AdamBuffers adam;                // empty when only rendering
