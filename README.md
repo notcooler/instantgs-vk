@@ -77,7 +77,8 @@ mkdir -p ~/.cache/instantgs && instantgs lpips --vgg vgg16-397923af.pth --lin vg
 ```
 
 Environment: `INSTANTGS_DEVICE=<index>` (see `instantgs devices`), `INSTANTGS_PROFILE=1` prints GPU time per stage,
-`INSTANTGS_VALIDATION=1` enables the validation layer, `INSTANTGS_LPIPS=<file>` names the weights.
+`INSTANTGS_VALIDATION=1` enables the validation layer, `INSTANTGS_LPIPS=<file>` names the weights,
+`INSTANTGS_NO_SUBGROUPS=1` and `INSTANTGS_NO_FLOAT_ATOMICS=1` force the portable shaders.
 
 ## What is the same and what is not
 
@@ -118,18 +119,36 @@ but no user or full path. `--check_only` stops after the checks; `instantgs benc
 
 ## Results
 
-Tanks&Temples at full size with the default preset, scored on the held-out views:
+Measured on an AMD Radeon RX 6600 (8 GB, Windows 11, driver 26.12.1) with the packed state, full-size images, scored on
+the held-out views with `instantgs eval`:
 
-| | PSNR | SSIM | LPIPS | Gaussians |
-|---|---|---|---|---|
-| truck | 25.39 | 0.889 | 0.141 | 0.94M |
-| train | 21.80 | 0.825 | 0.207 | 0.69M |
-| **Average, this port** | **23.59** | **0.857** | **0.174** | **0.81M** |
-| Average, original (its README) | 23.58 | 0.857 | 0.172 | 0.8M |
+| Default preset | Training | PSNR | SSIM | LPIPS | Gaussians |
+|---|---|---|---|---|---|
+| truck | 12.6 s | 25.42 | 0.889 | 0.141 | 0.94M |
+| train | 12.5 s | 21.78 | 0.825 | 0.207 | 0.68M |
+| **Tanks&Temples average, this port** | **12.5 s** | **23.60** | **0.857** | **0.174** | **0.81M** |
+| Tanks&Temples average, original (its README) | | 23.58 | 0.857 | 0.172 | 0.8M |
+| drjohnson | 7.4 s | 29.56 | 0.906 | 0.258 | 0.93M |
+| playroom | 5.6 s | 30.82 | 0.913 | 0.252 | 0.59M |
 
-These runs used llvmpipe, Mesa's CPU implementation of Vulkan, on 4 cores, where training took about 30 minutes per
-scene. **Speed on a real GPU has not been measured**, so the original's subsecond training time is not claimed here.
-The other 11 benchmark scenes have not been run, and the quality preset only on truck at 1/8 size. Peak device memory was 4.7 GB.
+| Quality preset | Training | PSNR | SSIM | LPIPS | Gaussians |
+|---|---|---|---|---|---|
+| truck | 49.7 s | 26.21 | 0.900 | 0.117 | 1.99M |
+| train | 43.2 s | 22.90 | 0.848 | 0.177 | 1.39M |
+| drjohnson | 28.3 s | 29.95 | 0.913 | 0.234 | 1.85M |
+| playroom | 21.6 s | 30.93 | 0.916 | 0.234 | 1.28M |
+
+`instantgs bench` on the same card, median of three runs:
+
+| | packed | full |
+|---|---|---|
+| truck, training | 12.69 s | 15.68 s |
+| truck, peak memory | 2.4 GiB | 3.8 GiB |
+| built-in scene, training | 3.53 s | 3.92 s |
+
+On truck the backward pass takes 42% of the GPU time, the tile sort 14%, blending 13% and Adam 12%. This card has no
+atomic float addition in buffers, so it runs the compare-and-swap shaders. The original's subsecond training time was
+measured on other hardware and is not claimed here. The nine Mip-NeRF 360 scenes have not been run.
 
 ## Tests
 

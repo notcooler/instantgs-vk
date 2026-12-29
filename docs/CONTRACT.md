@@ -19,3 +19,7 @@ prewarming, lookback reuse) is not ported unless it changes results.
 * Persistent state is mutated only when `gate.overflow == 0` (types.h).
 * Keep tests small enough for llvmpipe and run them with INSTANTGS_VALIDATION=1.
 * Never pass a null address that a shader may read, even in a branch that is not taken.
+* The same holds for indices: `cond ? a : v[i - 1]` may load `v[~0u]` when cond is uniform (this lost the device on AMD).
+* Use `packHalf`, not `packHalf2x16`, where a bias matters: AMD truncates.
+* Shaders named `*_subgroup` need `Context::subgroup_clusters` and always have a portable twin.
+* Shared memory limits how many workgroups run at once; keep it small in shaders with many barriers.

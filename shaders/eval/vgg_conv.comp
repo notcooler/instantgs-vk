@@ -3,24 +3,41 @@
 #include "common/base.glsl"
 // 3x3 convolution, zero padding 1, then ReLU. One invocation computes four output channels of one pixel;
 // z = image * out_groups + out_group. weights: mat4 [out_group][tap][in_group], a column per input channel.
+// The workgroup loads its pixels with their border and the weights once into shared memory, CHUNK input groups at a
+// time: neighbouring pixels share nearly all of them.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(constant_id = 0) const uint IN_GROUPS = 1;
 layout(constant_id = 1) const uint OUT_GROUPS = 16;
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer M4F { mat4 v[]; };
 layout(buffer_reference, scalar) readonly buffer Params { V4F src, dst; M4F weights; V4F bias; ivec2 size; };
 layout(push_constant) uniform PC { Params p; };
+const uint CHUNK = 4u, SIDE = 10u;
+shared vec4 s_src[CHUNK * SIDE * SIDE];
+shared mat4 s_weights[CHUNK * 9u];
 void main() {
-  ivec2 q = ivec2(gl_GlobalInvocationID.xy);
-  if (q.x >= p.size.x || q.y >= p.size.y) return;
+  ivec2 q = ivec2(gl_GlobalInvocationID.xy), corner = ivec2(gl_WorkGroupID.xy) * 8 - 1;
+  uvec2 l = gl_LocalInvocationID.xy;
+  uint id = gl_LocalInvocationIndex;
   uint image = gl_GlobalInvocationID.z / OUT_GROUPS, group = gl_GlobalInvocationID.z % OUT_GROUPS;
   uint base = image * uint(p.size.y);
   vec4 sum = p.bias.v[group];
-  for (int t = 0; t < 9; ++t) {
-    ivec2 r = q + ivec2(t % 3 - 1, t / 3 - 1);
-    if (r.x < 0 || r.y < 0 || r.x >= p.size.x || r.y >= p.size.y) continue;
-    uint at = ((base + uint(r.y)) * uint(p.size.x) + uint(r.x)) * IN_GROUPS;
-    uint w = (group * 9u + uint(t)) * IN_GROUPS;
-    for (uint i = 0u; i < IN_GROUPS; ++i) sum += p.weights.v[w + i] * p.src.v[at + i];
+  for (uint first = 0u; first < IN_GROUPS; first += CHUNK) {
+    uint n = min(CHUNK, IN_GROUPS - first);
+    barrier();
+    for (uint k = id; k < n * SIDE * SIDE; k += 64u) {
+      uint i = k / (SIDE * SIDE), cell = k % (SIDE * SIDE);
+      ivec2 r = corner + ivec2(cell % SIDE, cell / SIDE);
+      bool inside = r.x >= 0 && r.y >= 0 && r.x < p.size.x && r.y < p.size.y;
+      vec4 value = vec4(0.0);
+      if (inside) value = p.src.v[((base + uint(r.y)) * uint(p.size.x) + uint(r.x)) * IN_GROUPS + first + i];
+      s_src[k] = value;
+    }
+    if (id < n * 9u) s_weights[id] = p.weights.v[(group * 9u + id % 9u) * IN_GROUPS + first + id / 9u];
+    barrier();
+    for (uint i = 0u; i < n; ++i)
+      [[unroll]] for (uint t = 0u; t < 9u; ++t)
+        sum += s_weights[i * 9u + t] * s_src[(i * SIDE + l.y + t / 3u) * SIDE + l.x + t % 3u];
   }
+  if (q.x >= p.size.x || q.y >= p.size.y) return;
   p.dst.v[((base + uint(q.y)) * uint(p.size.x) + uint(q.x)) * OUT_GROUPS + group] = max(sum, vec4(0.0));
 }
