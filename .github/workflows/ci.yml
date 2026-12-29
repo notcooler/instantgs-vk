@@ -1,8 +1,8 @@
 name: build
-# A pushed tag like v1.2.3 whose commit is on main also publishes a release with both binaries.
+# Runs for tags like v1.2.3, not for ordinary pushes. If the tag is on main and the tests pass, it publishes a release
+# with both binaries. Pull requests and manual runs only build and test.
 on:
   push:
-    branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
