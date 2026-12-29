@@ -15,9 +15,7 @@ layout(buffer_reference, scalar) buffer Params {
   float box_mult, extent, inv_grad_scale, transmittance_gate;
   vec3 background;
 };
-#ifndef NO_PUSH_CONSTANT
 layout(push_constant) uniform PC { Params p; };
-#endif
 
 // counters
 const uint C_SPLATS = 0u, C_PAIRS = 1u, C_LIVE_SPLATS = 2u, C_LIVE_PAIRS = 3u, C_LARGE = 4u, C_LARGE_ARGS = 12u;

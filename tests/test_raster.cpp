@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <random>
 #include "raster/raster.h"
+#include "train/packed.h"
 using namespace igs;
 
 namespace {
@@ -208,10 +209,16 @@ double compare(const char* name, const std::vector<double>& got, const std::vect
 }
 
 void testForward(Context& ctx, const char* name, uint32_t n, float scale, int w, int h, int views, float mult,
-                 int degree) {
+                 int degree, bool packed = false) {
   printf("forward %s: %u gaussians, %dx%d, %d views, box %.2f\n", name, n, w, h, views, mult);
-  const Host host = randomScene(n, 7 + n, scale);
+  Host host = randomScene(n, 7 + n, scale);
+  std::vector<uint32_t> words(n * kPackedRestWords);
+  if (packed) for (uint32_t i = 0; i < n; ++i) {  // the reference uses the decoded values
+    packRest(&host.rest[i * 45], &words[i * kPackedRestWords]);
+    unpackRest(&words[i * kPackedRestWords], &host.rest[i * 45]);
+  }
   Model model = upload(ctx, host);
+  if (packed) { model.packed = true; model.g.sh_rest = ctx.bufferFrom(words); }
   RasterInput in;
   in.model = &model; in.sh_degree = degree; in.compact_box_mult = mult; in.training = true; in.stats = true;
   in.background[0] = 0.3f; in.background[2] = 0.7f; in.extent = 3;
@@ -279,8 +286,7 @@ void testBackward(Context& ctx, const float (&bg)[3], uint32_t n, int w, int h, 
   ctx.run([&](Cmd& c) {
     r.forward(c, in);
     r.backward(c, in, true, float(gate));
-    struct { Addr q, grads, dst; } t{r.pushParams(c), r.frame().grads, chain};
-    c.dispatch("raster/chain_test", t, groups(n, 64));
+    r.chainTest(c, chain);
   });
   const auto bits = ctx.read<uint32_t>(r.frame().visible, (n * views + 31) / 32);
   const auto grads = ctx.read<ProjGrad>(r.frame().grads, n * views);
@@ -288,6 +294,18 @@ void testBackward(Context& ctx, const float (&bg)[3], uint32_t n, int w, int h, 
   const auto cov = ctx.read<float>(r.frame().cov2d_depth, n * views * 5);
   const auto got_chain = ctx.read<float>(chain, n * 10);
   const auto clamped = ctx.read<uint8_t>(r.frame().clamped, n * views);
+  {  // the shader variant without statistics and absolute gradients
+    in.stats = false;
+    ctx.run([&](Cmd& c) { r.forward(c, in); r.backward(c, in, false, float(gate)); });
+    const auto plain = ctx.read<ProjGrad>(r.frame().grads, n * views);
+    std::vector<double> a, b;
+    for (uint32_t k = 0; k < n * views; ++k) if (bits[k >> 5] >> (k & 31) & 1)
+      for (int q = 0; q < 9; ++q) {
+        a.push_back(reinterpret_cast<const float*>(&plain[k])[q]);
+        b.push_back(reinterpret_cast<const float*>(&grads[k])[q]);
+      }
+    compare("without stats", a, b, 1e-5);
+  }
 
   size_t deepest = 0;
   std::vector<double> got[4], want[4], gc[3], wc[3], ga, wa;
@@ -440,6 +458,7 @@ int main() {
   Context ctx;
   printf("%s, float atomics: %d\n", ctx.device_name.c_str(), ctx.float_atomics);
   testForward(ctx, "small splats", 3000, -3.5f, 150, 101, 3, 1.0f, 3);
+  testForward(ctx, "packed SH", 1000, -3.0f, 150, 101, 2, 1.0f, 3, true);
   testForward(ctx, "large splats", 300, -1.0f, 200, 133, 1, 1.0f, 2);
   testForward(ctx, "compact box", 2000, -2.8f, 160, 96, 2, 0.25f, 0);
   testForward(ctx, "huge splats", 40, 0.5f, 640, 480, 1, 0.7f, 1);

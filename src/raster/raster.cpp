@@ -68,7 +68,6 @@ Rasterizer::~Rasterizer() = default;
 
 const RasterFrame& Rasterizer::frame() const { return impl->frame; }
 const Buffer& Rasterizer::gate() const { return impl->gate; }
-Addr Rasterizer::pushParams(Cmd& cmd) const { return cmd.push(impl->p); }
 uint32_t Rasterizer::pairCapacity() const { return impl->pair_cap; }
 
 void Rasterizer::growPairs(uint32_t needed) {
@@ -192,6 +191,12 @@ void Rasterizer::backward(Cmd& cmd, const RasterInput& in, bool abs_grad, float 
   cmd.barrier();
   cmd.dispatch(s.ctx.subgroup_clusters ? "raster/backward_subgroup" : "raster/backward", s.p, s.p.tiles_x, s.p.tiles_y, s.p.views, {abs_grad, in.stats});
   cmd.barrier();
+}
+
+void Rasterizer::chainTest(Cmd& cmd, Addr dst) const {
+  RasterParams p = impl->p;
+  p.cov2d = dst;
+  cmd.dispatch("raster/chain_test", p, groups(p.count, 64));
 }
 
 std::vector<uint8_t> Rasterizer::renderRgb8(const RasterInput& in) {

@@ -51,7 +51,8 @@ public:
   uint32_t pairCapacity() const;
   void growPairs(uint32_t needed); // after an overflow: reallocates to at least needed * headroom
   void clearGate(Cmd& cmd);
-  Addr pushParams(Cmd& cmd) const; // parameter block of the last forward (shaders/raster/params.glsl), for tests
+  // For tests, after backward(): 10 floats per Gaussian, the gradients of position, log scale and raw quaternion.
+  void chainTest(Cmd& cmd, Addr dst) const;
   struct Impl;
   std::unique_ptr<Impl> impl;
 };
