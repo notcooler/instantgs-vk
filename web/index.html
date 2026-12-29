@@ -1,12 +1,162 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:,">
-<title>InstantGS in the browser</title>
-<input type="file" id="folder" webkitdirectory>
-<input id="options" value="--compact_box_mult 0.7 --lambda_dssim 1" size="50">
-<button id="train" disabled>Train</button> <button id="stop" disabled>Stop</button> <button id="save" disabled>Save PLY</button>
-<p id="status">Starting</p>
-<canvas id="view" width="979" height="546"></canvas>
+<link rel="stylesheet" href="./app/style.css">
+<title>InstantGS</title>
+</head>
+<!-- An element with data-in is shown only in these states of the page, see State in app/main.ts. -->
+<body data-state="starting">
+<main id="stage" aria-label="Picture">
+  <canvas id="view" tabindex="0" role="img"
+    aria-label="The scene. Arrow keys orbit, W A S D move, Q and E go down and up."></canvas>
+  <div id="photo" hidden><img alt=""></div>
+  <div id="pivot" aria-hidden="true"></div>
+
+  <div class="card" data-in="starting empty">
+    <h1>Choose a COLMAP folder, or drop it here</h1>
+    <p>COLMAP is a free program that works out where each photo was taken. Run it first; the folder then holds:</p>
+    <pre>my-scene/
+  images/      <span>the photos</span>
+  sparse/0/    <span>cameras.bin, images.bin, points3D.bin</span></pre>
+    <p>Nothing is uploaded. The photos and the result stay on this computer, and its graphics card does the work.</p>
+  </div>
+  <div class="card" data-in="choosing">
+    <h1>Which scene?</h1>
+    <div id="scenes"></div>
+  </div>
+  <div class="card" data-in="unsupported">
+    <h1 id="unsupported"></h1>
+    <p id="works"></p>
+    <details><summary>Technical details</summary><code id="unsupported-details"></code></details>
+  </div>
+
+  <div id="bar" role="group" aria-label="View" data-in="ready photos training done">
+    <span class="group">
+      <button id="previous" title="Previous photo (P)" aria-label="Previous photo">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button>
+      <span id="camera"></span>
+      <button id="next" title="Next photo (N)" aria-label="Next photo">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
+    </span>
+    <button id="compare" data-in="training done" aria-pressed="false"
+      title="Lay the photo over the view (V)">Show photo</button>
+    <button id="reset" data-in="training done" title="Back to the last photo's position (R)">Reset view</button>
+    <details id="help" data-in="training done">
+      <summary>Controls</summary>
+      <dl>
+        <dt>Orbit</dt><dd>drag, or arrow keys</dd>
+        <dt>Pan</dt><dd>right drag, or Shift and drag</dd>
+        <dt>Zoom</dt><dd>wheel, or pinch</dd>
+        <dt>Orbit around a point</dt><dd>double click it</dd>
+        <dt>Fly</dt><dd>W A S D, Q down, E up, Shift faster</dd>
+        <dt>Photos</dt><dd>N next, P previous, V show, R reset</dd>
+      </dl>
+    </details>
+  </div>
+  <div id="drop" hidden>Drop the folder to open it</div>
+</main>
+
+<aside aria-label="Steps">
+  <header><strong>InstantGS</strong> <span>photos to 3D Gaussian splats</span></header>
+  <div id="steps">
+    <section>
+      <h2>Scene</h2>
+      <label class="button" id="choose">
+        <input type="file" id="folder" webkitdirectory><span>Choose folder</span>
+      </label>
+      <dl id="summary" data-in="ready photos training done">
+        <dt>Folder</dt><dd id="name"></dd>
+        <dt>Photos</dt><dd id="photos"></dd>
+        <dt>Start points</dt><dd id="points"></dd>
+      </dl>
+      <button id="others" class="link" hidden>Other scenes in this folder</button>
+    </section>
+
+    <section data-in="starting empty choosing reading ready done">
+      <h2>Settings</h2>
+      <fieldset id="settings">
+        <label for="size">Photo size</label>
+        <select id="size">
+          <option value="auto">Automatic</option>
+          <option value="1">Full</option>
+          <option value="2">Half</option>
+          <option value="4">Quarter</option>
+          <option value="8">Eighth</option>
+        </select>
+        <label for="preset">Quality</label>
+        <select id="preset">
+          <option value="standard">Standard</option>
+          <option value="high">High, 4× the time</option>
+        </select>
+        <label for="iterations">Steps</label>
+        <input type="number" id="iterations" value="1000" min="200" max="30000" step="50" aria-describedby="steps-hint">
+        <p class="hint" id="steps-hint">Large sets need more steps.</p>
+        <label for="background">Background</label>
+        <select id="background"><option value="black">Black</option><option value="white">White</option></select>
+        <label class="check"><input type="checkbox" id="eval">
+          <span>Hold back every 8th photo for scoring</span></label>
+        <details id="advanced">
+          <summary>Advanced</summary>
+          <label for="budget">Graphics memory to use at most</label>
+          <select id="budget">
+            <option value="3">3 GB</option>
+            <option value="4" selected>4 GB, safe for most cards</option>
+            <option value="6">6 GB</option>
+            <option value="8">8 GB</option>
+            <option value="12">12 GB</option>
+            <option value="16">16 GB</option>
+          </select>
+          <label for="options">Extra options, as for <code>instantgs train</code></label>
+          <textarea id="options" rows="2" spellcheck="false" autocapitalize="off"
+            autocomplete="off">--compact_box_mult 0.7 --lambda_dssim 1</textarea>
+        </details>
+      </fieldset>
+      <p class="note" id="memory" hidden></p>
+      <button id="smaller" hidden></button>
+    </section>
+
+    <section data-in="photos training">
+      <h2>Training</h2>
+      <dl>
+        <dt>Gaussians</dt><dd id="gaussians"></dd>
+        <dt>Elapsed</dt><dd id="elapsed"></dd>
+        <dt>Remaining</dt><dd id="remaining"></dd>
+      </dl>
+      <p class="hint">You can move around while it trains. Stopping keeps the model as it is then.</p>
+    </section>
+
+    <section data-in="done" id="result">
+      <h2>Result</h2>
+      <dl>
+        <dt>Training time</dt><dd id="seconds"></dd>
+        <dt>Gaussians</dt><dd id="count"></dd>
+        <dt>Graphics memory</dt><dd id="peak"></dd>
+        <dt class="score" hidden>PSNR</dt><dd class="score" id="psnr" hidden></dd>
+        <dt class="score" hidden>SSIM</dt><dd class="score" id="ssim" hidden></dd>
+      </dl>
+      <button id="save" class="primary">Download PLY</button>
+      <p class="hint">Opens in SuperSplat, PlayCanvas and others. If they offer
+        antialiasing, turn it on.</p>
+      <button id="save-own" class="link">Download in InstantGS's own format (smaller)</button>
+    </section>
+  </div>
+
+  <footer>
+    <div id="error" role="alert" hidden>
+      <strong id="error-text"></strong>
+      <details><summary>Technical details</summary><code id="error-details"></code></details>
+    </div>
+    <p id="status">Starting</p>
+    <progress id="progress" max="1" value="0" aria-label="Progress" data-in="photos training"></progress>
+    <button id="train" class="primary" data-in="starting empty choosing reading ready done" disabled>Train</button>
+    <button id="stop" data-in="photos training" disabled>Stop</button>
+  </footer>
+</aside>
+<div id="announce" class="unseen" role="status"></div>
 <script type="module" src="./app/main.ts"></script>
+</body>
 </html>

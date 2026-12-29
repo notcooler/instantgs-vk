@@ -13,7 +13,8 @@ export default defineConfig({
     apply: 'build',
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'LICENSE.txt', source: read('../LICENSE') });
-      this.emitFile({ type: 'asset', fileName: 'THIRD_PARTY_NOTICES.txt', source: read('build/THIRD_PARTY_NOTICES.txt') });
+      this.emitFile({ type: 'asset', fileName: 'THIRD_PARTY_NOTICES.txt',
+        source: read('build/THIRD_PARTY_NOTICES.txt') });
     },
   }],
 });

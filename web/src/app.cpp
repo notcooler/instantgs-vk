@@ -53,9 +53,9 @@ EMSCRIPTEN_KEEPALIVE int appOpen() {
 // Reads the COLMAP files under /scene.
 EMSCRIPTEN_KEEPALIVE int appScene(const char* options) {
   return guarded([&] {
-    stopScoring();
-    app.opt = optionsOf(options);
-    app.scene.read(app.opt, true);
+    // Not app.opt: a result may be on show, which is drawn with the options it was trained with.
+    const TrainOptions opt = optionsOf(options);
+    app.scene.read(opt, true);
     const SceneInfo& scene = app.scene.info;
     Json j = Json::object();
     j["type"] = Json::of(std::string("scene"));
@@ -77,14 +77,14 @@ EMSCRIPTEN_KEEPALIVE int appScene(const char* options) {
       cameras.items.push_back(k);
     }
     j["cameras"] = cameras;
-    app.scene.describeMemory(app.opt, j);
+    app.scene.describeMemory(opt, j);
+    sendPoints(scene.points);
     sendEvent(j.dump(0));
   });
 }
 
 EMSCRIPTEN_KEEPALIVE int appTrain(const char* options) {
   return guarded([&] {
-    stopScoring();
     app.opt = optionsOf(options);
     app.model = Model{};
     app.scene.read(app.opt, false);
@@ -120,15 +120,16 @@ EMSCRIPTEN_KEEPALIVE int appTrain(const char* options) {
     j["peakBytes"] = Json::of(double(r.peak_bytes));
     j["stopped"] = Json::of(r.stopped);
     sendEvent(j.dump(0));
+    if (app.opt.eval && !r.stopped && app.model.count) scoreHeldBack();
   });
 }
 
-// Draws the trained model if the page wants a picture. 0: drawn, 2: nothing to do.
+// Draws the trained model if the page wants a picture. 0: drawn, 2: nothing to do, 3: the last one is not finished.
 EMSCRIPTEN_KEEPALIVE int appRender() {
-  bool drawn = false;
+  int drawn = LiveView::kNothing;
   const int result = guarded([&] {
     if (app.model.count) drawn = app.view->draw(app.model, app.sh_degree, app.opt, app.scene.info.radius);
   });
-  return result ? result : drawn ? 0 : 2;
+  return result ? result : drawn;
 }
 }

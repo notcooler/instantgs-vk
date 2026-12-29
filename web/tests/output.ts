@@ -8,10 +8,11 @@ import type { Page } from 'playwright-core';
 type Check = (what: string, ok: boolean, detail?: string) => void;
 const OPTIONS = ['--compact_box_mult', '0.7', '--lambda_dssim', '1', '--eval', '-r', '4'];
 
-/** Before the page loads: keeps its worker and what that says. */
+/** Before the page loads: keeps its worker and what that says. Without the save dialog, which a test cannot use. */
 export function watchWorker(page: Page) {
   return page.addInitScript(() => {
     const w = window as any;
+    w.showSaveFilePicker = undefined;
     w.heard = [];
     w.Worker = class extends Worker {
       constructor(url: string | URL, options?: WorkerOptions) {
@@ -42,23 +43,24 @@ function difference(a: Ply, b: Ply, names: string[]) {
   for (const n of names) {
     const from = a.at + a.offsets.get(n)!, to = b.at + b.offsets.get(n)!;
     for (let i = 0; i < a.count; ++i)
-      worst = Math.max(worst, Math.abs(a.bytes.readFloatLE(from + i * a.stride) - b.bytes.readFloatLE(to + i * b.stride)));
+      worst = Math.max(worst,
+        Math.abs(a.bytes.readFloatLE(from + i * a.stride) - b.bytes.readFloatLE(to + i * b.stride)));
   }
   return worst;
 }
 
 /** Trains with --eval, waits for the scores, saves both layouts in both ways; with `native`, asks that program too. */
 export async function checkOutput(page: Page, check: Check, scene: string, native?: string) {
-  const until = (type: string, seconds: number, last = false) => page.evaluate(async job => {
+  const until = (type: string, seconds: number) => page.evaluate(async job => {
     const w = window as any, end = Date.now() + job.seconds * 1000;
     for (;;) {
-      const found = w.heard.find((m: any) => m.type === job.type && (!job.last || m.done === m.total));
+      const found = w.heard.find((m: any) => m.type === job.type);
       if (found) return found;
       const error = w.heard.find((m: any) => m.type === 'error');
       if (error || Date.now() > end) throw new Error(`waiting for "${job.type}": ${error?.message ?? 'too long'}`);
       await new Promise(r => setTimeout(r, 20));
     }
-  }, { type, seconds, last });
+  }, { type, seconds });
   const send = (message: object) => page.evaluate(m => {
     const w = window as any;
     w.heard.length = 0;
@@ -74,9 +76,9 @@ export async function checkOutput(page: Page, check: Check, scene: string, nativ
 
   await send({ type: 'train', options: OPTIONS });
   await until('trained', 60);
-  const scores = await until('scores', 60, true);
-  check('scores the held-out photos', scores.total > 0 && scores.psnr > 15 && scores.ssim > 0.5 && scores.ssim < 1,
-    `${scores.total} photos, PSNR ${scores.psnr.toFixed(4)}, SSIM ${scores.ssim.toFixed(5)}`);
+  const scores = await until('scores', 60);
+  check('scores the held-out photos', scores.photos > 0 && scores.psnr > 15 && scores.ssim > 0.5 && scores.ssim < 1,
+    `${scores.photos} photos, PSNR ${scores.psnr.toFixed(4)}, SSIM ${scores.ssim.toFixed(5)}`);
 
   const folder = mkdtempSync(join(tmpdir(), 'instantgs-output-'));
   try {
@@ -104,8 +106,10 @@ export async function checkOutput(page: Page, check: Check, scene: string, nativ
         const root = await navigator.storage.getDirectory(), file = await root.getFileHandle('t.ply', { create: true });
         w.heard.length = 0;
         w.trainer.postMessage({ type: 'save', format: layout, file });
-        while (!w.heard.some((m: any) => m.type === 'written' || m.type === 'error')) await new Promise(r => setTimeout(r, 20));
-        const hash = async (b: Blob) => new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer())).join();
+        while (!w.heard.some((m: any) => m.type === 'written' || m.type === 'error'))
+          await new Promise(r => setTimeout(r, 20));
+        const hash = async (b: Blob) =>
+          new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer())).join();
         const written = await file.getFile(), equal = await hash(written) === await hash(blob);
         await root.removeEntry('t.ply');
         return equal && w.heard.some((m: any) => m.type === 'written' && m.bytes === blob.size);
@@ -114,11 +118,13 @@ export async function checkOutput(page: Page, check: Check, scene: string, nativ
     }
     const refusal = await page.evaluate(async () => {  // a file that is gone by the time it is written
       const w = window as any, root = await navigator.storage.getDirectory();
-      const file = await (await root.getDirectoryHandle('gone', { create: true })).getFileHandle('t.ply', { create: true });
+      const folder = await root.getDirectoryHandle('gone', { create: true });
+      const file = await folder.getFileHandle('t.ply', { create: true });
       await root.removeEntry('gone', { recursive: true });
       w.heard.length = 0;
       w.trainer.postMessage({ type: 'save', format: 'standard', file });
-      while (!w.heard.some((m: any) => m.type === 'written' || m.type === 'error')) await new Promise(r => setTimeout(r, 20));
+      while (!w.heard.some((m: any) => m.type === 'written' || m.type === 'error'))
+        await new Promise(r => setTimeout(r, 20));
       return w.heard.filter((m: any) => m.type === 'error').map((m: any) => m.message).join(' | ');
     });
     check('says why a file cannot be written', /^cannot save t.ply: [^|]+$/.test(refusal), refusal);
@@ -155,13 +161,32 @@ function askNative(program: string, scene: string, folder: string, files: Record
 
   const text = run('render', '-m', model('standard', files.standard));
   const value = (name: string) => Number(new RegExp(`${name} *: +([\\d.]+)`).exec(text)?.[1]);
+  // The same file can differ by 0.03 dB in one photo between Chrome and Vulkan, whose compilers round differently.
   const psnr = value('PSNR') - scores.psnr, ssim = value('SSIM') - scores.ssim;
   check('the native program gives the same scores', Math.abs(psnr) < 0.002 && Math.abs(ssim) < 2e-5,
     `PSNR ${value('PSNR')}, ${psnr.toExponential(1)} apart; SSIM ${value('SSIM')}, ${ssim.toExponential(1)} apart`);
 }
 
-/** The page's side of saving, with a stand-in for the browser's dialog, which a test cannot use. Not in a built page. */
-export async function checkPicker(page: Page, check: Check) {
+/** The page's side of saving, with a stand-in for the browser's dialog. module: the page serves its TypeScript files. */
+export async function checkPicker(page: Page, check: Check, module: boolean) {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.heard.length = 0;
+    w.showSaveFilePicker = async (o: any) =>
+      (await navigator.storage.getDirectory()).getFileHandle(o.suggestedName, { create: true });
+  });
+  await page.locator('#save').click();
+  const written = await page.waitForFunction("window.heard.find(m => m.type === 'written')", null, { timeout: 30_000 })
+    .then(h => h.jsonValue() as Promise<{ name: string; bytes: number }>);
+  const status = await page.locator('#status').innerText(), size = await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory(), file = await (await root.getFileHandle('model.ply')).getFile();
+    await root.removeEntry('model.ply');
+    (window as any).showSaveFilePicker = undefined;
+    return file.size;
+  });
+  check('the button saves into the chosen file', written.name === 'model.ply' && size === written.bytes && size > 1e6 &&
+    /^Saved model\.ply, \d+ MB$/.test(status), status);
+  if (!module) return;
   const result = await page.evaluate(async () => {
     const w = window as any, original = w.showSaveFilePicker, sent: any[] = [];
     const { save } = await import(/* @vite-ignore */ new URL('app/output.ts', location.href).href);
@@ -175,5 +200,6 @@ export async function checkPicker(page: Page, check: Check) {
     w.showSaveFilePicker = original;
     return JSON.stringify([outcomes, sent]);
   });
-  check('asks where to save, or downloads', result === '[[true,true,false,true],["model.ply","download","download"]]', result);
+  check('asks where to save, or downloads',
+    result === '[[true,true,false,true],["model.ply","download","download"]]', result);
 }

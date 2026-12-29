@@ -1,6 +1,5 @@
-// What leaves the app: the model as a PLY file, and scores on the photos that --eval holds out.
+// What leaves the app: the model as a PLY file, and scores on the photos held back.
 #include <emscripten.h>
-#include <algorithm>
 #include "app.h"
 #include "cli/score.h"
 
@@ -9,17 +8,40 @@ EM_ASYNC_JS(int, hostWrite, (const void* data, size_t bytes), { return await Mod
 
 namespace igs {
 namespace {
-struct Scoring {
-  std::vector<int> cameras;
-  std::unique_ptr<ViewScorer> scorer;
-  std::unique_ptr<PhotoReader> photos;
-  double psnr = 0, ssim = 0;  // sums
-};
-std::unique_ptr<Scoring> scoring;
 struct NotWritten {};  // the worker reports the reason
 }  // namespace
 
-void stopScoring() { scoring.reset(); }
+// As `instantgs train --eval --metrics_only --skip_lpips`: the same code, order and means.
+void scoreHeldBack() {
+  const SceneInfo& scene = app.scene.info;
+  if (scene.test.empty()) return;
+  ViewScorer scorer(*app.ctx, app.model, app.opt, scene.radius, true, true);
+  PhotoReader reader(app.scene, scene.test, app.opt.resolution);
+  double psnr = 0, ssim = 0;
+  const double total = double(scene.test.size());
+  for (size_t i = 0; i < scene.test.size(); ++i) {
+    Json p = Json::object();
+    p["type"] = Json::of(std::string("progress"));
+    p["phase"] = Json::of(std::string("scoring"));
+    p["done"] = Json::of(double(i));
+    p["total"] = Json::of(total);
+    p["gaussians"] = Json::of(double(app.model.count));
+    sendEvent(p.dump(0));
+    std::vector<Image> photo;
+    try { photo.push_back(reader.next()); } catch (const LoadingStopped&) { return; }
+    const auto scores = scorer.run(scene, {scene.test[i]}, "", true, &photo).means();
+    psnr += scores.at("PSNR");
+    ssim += scores.at("SSIM");
+    app.view->draw(app.model, app.sh_degree, app.opt, scene.radius);
+  }
+  Json j = Json::object();
+  j["type"] = Json::of(std::string("scores"));
+  j["photos"] = Json::of(total);
+  j["psnr"] = Json::of(psnr / total);
+  j["ssim"] = Json::of(ssim / total);
+  sendEvent(j.dump(0));
+}
+
 }  // namespace igs
 
 using namespace igs;
@@ -37,42 +59,5 @@ EMSCRIPTEN_KEEPALIVE int appSave(int standard) {
       });
     });
   } catch (const NotWritten&) { return 1; }
-}
-
-// Scores one held-out photo as `instantgs train --eval --metrics_only --skip_lpips` does, in its order; 0 starts over.
-// One per call, so that the page can draw, save or train again in between. 0: more to do, 1: error, 2: finished.
-EMSCRIPTEN_KEEPALIVE int appScore(int index) {
-  bool more = false;
-  const SceneInfo& scene = app.scene.info;
-  const int result = guarded([&] {
-    if (index == 0) {
-      stopScoring();
-      if (!app.model.count || !app.opt.eval || scene.test.empty()) return;
-      scoring = std::make_unique<Scoring>();
-      scoring->cameras = scene.test;
-      std::sort(scoring->cameras.begin(), scoring->cameras.end(),
-                [&](int a, int b) { return scene.cameras[a].name < scene.cameras[b].name; });
-      scoring->scorer = std::make_unique<ViewScorer>(*app.ctx, app.model, app.opt, scene.radius, true, true);
-      scoring->photos = std::make_unique<PhotoReader>(app.scene, scoring->cameras, app.opt.resolution);
-    }
-    if (!scoring) return;
-    Scoring& s = *scoring;
-    std::vector<Image> photo;
-    try { photo.push_back(s.photos->next()); } catch (const LoadingStopped&) { return; }  // the user pressed stop
-    const auto mean = s.scorer->run(scene, {s.cameras.at(index)}, "", true, &photo).means();
-    s.psnr += mean.at("PSNR");
-    s.ssim += mean.at("SSIM");
-    const int done = index + 1, total = int(s.cameras.size());
-    Json j = Json::object();
-    j["type"] = Json::of(std::string("scores"));
-    j["done"] = Json::of(double(done));
-    j["total"] = Json::of(double(total));
-    j["psnr"] = Json::of(s.psnr / done);
-    j["ssim"] = Json::of(s.ssim / done);
-    sendEvent(j.dump(0));
-    more = done < total;
-  });
-  if (!more) stopScoring();
-  return result ? result : more ? 0 : 2;
 }
 }

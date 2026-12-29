@@ -27,7 +27,10 @@ It is the C++ of this repository compiled to WebAssembly, with its shaders rewri
 | Standard | 248 | SuperSplat, PlayCanvas and most other tools |
 | InstantGS | 102 | the native `instantgs` viewer, `render` and `export` |
 
-Training with `--eval` holds every eighth photo out and scores the result on them (PSNR and SSIM), as
+Chrome and Edge ask where to save and write straight to that file. Elsewhere the model becomes a normal download. Either
+way it is made in pieces, so large models need little extra memory.
+
+With "Hold back every 8th photo for scoring" the page shows PSNR and SSIM on those photos after training, as
 `instantgs train --eval --metrics_only --skip_lpips` does.
 
 ## Host it
@@ -65,5 +68,5 @@ In `web`, after the build:
 | `npm run test:chrome` | the C++ tests in the installed Chrome |
 | `node tests/app.test.ts SCENE` | uses the page like a person, with a COLMAP folder |
 
-`app.test.ts` also takes `--url URL` for a page that is already served, and `--native PROGRAM` to compare saved models and
-scores with an `instantgs` binary.
+`app.test.ts` also takes `--url URL` for a page that is already served, and `--native PROGRAM` to compare saved models
+and scores with an `instantgs` binary.

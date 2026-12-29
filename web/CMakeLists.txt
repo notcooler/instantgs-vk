@@ -29,7 +29,8 @@ target_compile_options(igs PUBLIC -fwasm-exceptions PRIVATE -Wall)
 target_link_options(igs PUBLIC -fwasm-exceptions -sJSPI -sMODULARIZE -sEXPORT_ES6 -sINVOKE_RUN=0
   -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=4MB
   -lworkerfs.js)
-set(PROGRAM_OPTIONS -sENVIRONMENT=web,worker,node -lnodefs.js -sEXPORTED_RUNTIME_METHODS=callMain,ENV,FS,HEAPU8,NODEFS,WORKERFS)
+set(PROGRAM_OPTIONS -sENVIRONMENT=web,worker,node -lnodefs.js
+    -sEXPORTED_RUNTIME_METHODS=callMain,ENV,FS,HEAPU8,NODEFS,WORKERFS)
 
 # The command-line program, for tests and measurements.
 file(GLOB CLI_SOURCES CONFIGURE_DEPENDS ${ROOT}/src/cli/*.cpp)
@@ -42,7 +43,8 @@ file(GLOB APP_SOURCES CONFIGURE_DEPENDS src/app*.cpp)
 add_executable(app ${APP_SOURCES} ${ROOT}/src/cli/session.cpp ${ROOT}/src/cli/score.cpp)
 target_link_libraries(app PRIVATE igs)
 target_link_options(app PRIVATE --no-entry -sENVIRONMENT=web,worker
-  -sJSPI_EXPORTS=appOpen,appScene,appTrain,appRender,appSave,appScore -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8,WORKERFS)
+  -sJSPI_EXPORTS=appOpen,appScene,appTrain,appRender,appSave
+  -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8,WORKERFS)
 
 # The licenses of what app.js and app.wasm contain besides this project, for the page. Texts from the toolchain in use.
 set(SYSTEM_LIB ${EMSCRIPTEN_ROOT_PATH}/system/lib)
