@@ -72,6 +72,11 @@ instantgs render -m output/truck
 instantgs view -m output/truck
 ```
 
+Scenes are COLMAP folders (`images/`, `sparse/0/*.bin`). Beyond the original, image names may contain folders, and
+`SIMPLE_RADIAL`, `RADIAL` and `OPENCV` cameras are undistorted while loading; fisheye images must be undistorted first.
+Large sets need `-r 4` or so to fit in GPU memory, and more `--iterations` than the default, which suits a few hundred
+images.
+
 To use a model in SuperSplat, PlayCanvas, Spark or other 3DGS tools, export it. The saved `point_cloud.ply` has 8-bit SH
 coefficients in InstantGS's own layout, which other tools misread, some without an error.
 

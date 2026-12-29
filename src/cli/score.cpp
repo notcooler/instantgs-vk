@@ -57,10 +57,8 @@ ScoredViews ViewScorer::run(const SceneInfo& scene, const std::vector<int>& came
   ProgressBar bar(chunks, "Rendering progress", quiet);
   for (size_t begin = 0; begin < cameras.size(); begin += kChunk) {
     const size_t end = std::min(cameras.size(), begin + kChunk);
-    std::vector<std::string> paths;
-    for (size_t i = begin; i < end; ++i) paths.push_back(scene.cameras[cameras[i]].image_path);
     auto targets = given ? std::vector<Image>(given->begin() + begin, given->begin() + end)
-                         : loadImages(paths, opt.resolution);
+                         : loadImages(scene, {cameras.begin() + begin, cameras.begin() + end}, opt.resolution);
     for (size_t i = begin; i < end; ++i) {
       auto gt = std::make_shared<Image>(std::move(targets[i - begin]));
       auto image = std::make_shared<Image>();

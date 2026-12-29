@@ -139,6 +139,34 @@ PointCloud readPoints(const std::string& sparse, std::string& ply_path) {
   return out;
 }
 
+// The lens with the smallest zoom, from 1, whose undistorted image lies inside the file.
+Lens lensOf(const Intrinsics& in, const std::string& path) {
+  const auto& p = in.params;
+  Lens l;
+  l.active = true;
+  l.width = in.width; l.height = in.height;
+  if (in.model == "OPENCV") {
+    l.fx = p[0]; l.fy = p[1]; l.cx = p[2]; l.cy = p[3]; l.k1 = p[4]; l.k2 = p[5]; l.p1 = p[6]; l.p2 = p[7];
+  } else {
+    l.fx = l.fy = p[0]; l.cx = p[1]; l.cy = p[2]; l.k1 = p[3];
+    if (in.model == "RADIAL") l.k2 = p[4];
+  }
+  const auto inside = [&](double u, double v) {
+    const auto [x, y] = l.source(u, v);
+    return x >= 0 && y >= 0 && x <= l.width && y <= l.height;
+  };
+  constexpr int kSteps = 256;
+  for (; l.zoom < 2; l.zoom *= 1.0005) {
+    bool ok = true;
+    for (int i = 0; i <= kSteps && ok; ++i) {
+      const double u = double(l.width) * i / kSteps, v = double(l.height) * i / kSteps;
+      ok = inside(u, 0) && inside(u, l.height) && inside(0, v) && inside(l.width, v);
+    }
+    if (ok) return l;
+  }
+  throw std::runtime_error(path + ": the lens distortion is too strong; undistort the images first");
+}
+
 Json loadJson(const std::string& path) {
   return fs::is_regular_file(path) ? Json::parse(readTextFile(path)) : Json::object();
 }
@@ -167,25 +195,39 @@ SceneInfo readColmapScene(const std::string& path, const std::string& images, bo
     const std::string name = r.data.substr(r.at, end - r.at);
     r.at = end + 1;
     r.skip(r.get<uint64_t>(), 24);
-    if (name.find_first_of("/\\") != std::string::npos)
-      throw std::runtime_error(images_path + ": image name must be a file name without folders, got '" + name + "'");
+    // Folders below the image folder are fine; anything that could lead out of it is not.
+    bool inside = !name.empty() && name.find_first_of("\\:") == std::string::npos;
+    for (size_t at = 0; inside && at <= name.size();) {
+      const size_t slash = std::min(name.find('/', at), name.size());
+      const std::string part = name.substr(at, slash - at);
+      inside = !part.empty() && part != "." && part != "..";
+      at = slash + 1;
+    }
+    if (!inside)
+      throw std::runtime_error(images_path + ": image name must be a relative path below the image folder, got '" +
+                               name + "'");
     const auto found = intrinsics.find(camera);
     if (found == intrinsics.end())
       throw std::runtime_error(cameras_path + ": no camera " + std::to_string(camera) + " for image " + name);
     const Intrinsics& in = found->second;
-    if (in.model != "SIMPLE_PINHOLE" && in.model != "PINHOLE")
-      throw std::runtime_error(cameras_path + ": camera model must be PINHOLE or SIMPLE_PINHOLE, got " + in.model);
+    const bool pinhole = in.model == "SIMPLE_PINHOLE" || in.model == "PINHOLE";
+    if (!pinhole && in.model != "OPENCV" && in.model != "RADIAL" && in.model != "SIMPLE_RADIAL")
+      throw std::runtime_error(cameras_path + ": camera model must be PINHOLE, SIMPLE_PINHOLE, SIMPLE_RADIAL, RADIAL or "
+                               "OPENCV, got " + in.model + "; undistort the images first");
+    if (!pinhole) c.lens = lensOf(in, cameras_path);
     const auto [w, x, y, z] = q;
     c.R = transposed({1 - 2 * (y * y) - 2 * (z * z), 2 * x * y - 2 * w * z, 2 * z * x + 2 * w * y,
                       2 * x * y + 2 * w * z, 1 - 2 * (x * x) - 2 * (z * z), 2 * y * z - 2 * w * x,
                       2 * z * x - 2 * w * y, 2 * y * z + 2 * w * x, 1 - 2 * (x * x) - 2 * (y * y)});
     c.width = in.width;
     c.height = in.height;
-    c.fovx = 2 * std::atan(in.width / (2 * in.params[0]));
-    c.fovy = 2 * std::atan(in.height / (2 * in.params[in.model == "PINHOLE" ? 1 : 0]));
+    const bool two_focals = in.model == "PINHOLE" || in.model == "OPENCV";
+    c.fovx = 2 * std::atan(in.width / (2 * in.params[0] * c.lens.zoom));
+    c.fovy = 2 * std::atan(in.height / (2 * in.params[two_focals ? 1 : 0] * c.lens.zoom));
     c.image_path = folder + "/" + name;
-    const size_t dot = name.rfind('.');
-    c.name = dot == std::string::npos || name.find_first_not_of('.') > dot ? name : name.substr(0, dot);
+    const size_t file = name.rfind('/') + 1, dot = name.rfind('.');  // no slash: npos + 1 = 0
+    c.name = dot == std::string::npos || dot < file || name.find_first_not_of('.', file) > dot ? name
+                                                                                             : name.substr(0, dot);
     if (!stems.insert(c.name).second)
       throw std::runtime_error(folder + ": image name stems must be unique, got several images named '" + c.name + "'");
     s.cameras.push_back(std::move(c));

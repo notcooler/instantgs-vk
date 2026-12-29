@@ -1,4 +1,5 @@
 // Without arguments: self-contained checks. With a mode: prints or writes values for tests/data_vs_reference.py.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -80,11 +81,58 @@ static int selfTest() {
     CHECK(std::abs(ss - 1) < 1e-6 && std::abs(dot - std::sqrt(mm)) < 1e-6 * std::sqrt(mm));
   }
 
+  const auto scene = [&](const std::vector<std::string>& names) {  // cameras in a row, looking the same way
+    std::filesystem::create_directories(dir + "/scene/sparse/0");
+    std::string cameras, images;
+    const auto put = [](std::string& s, auto v) { s.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    put(cameras, uint64_t(1)); put(cameras, 1); put(cameras, 1); put(cameras, uint64_t(8)); put(cameras, uint64_t(6));
+    for (double v : {5.0, 5.0, 4.0, 3.0}) put(cameras, v);
+    put(images, uint64_t(names.size()));
+    for (size_t i = 0; i < names.size(); ++i) {
+      put(images, int(i + 1));
+      for (double v : {1.0, 0.0, 0.0, 0.0, double(i), 0.0, 0.0}) put(images, v);
+      put(images, 1);
+      images += names[i];
+      images += '\0';
+      put(images, uint64_t(0));
+    }
+    std::ofstream(dir + "/scene/sparse/0/cameras.bin", std::ios::binary) << cameras;
+    std::ofstream(dir + "/scene/sparse/0/images.bin", std::ios::binary) << images;
+    return readColmapScene(dir + "/scene", "images", false, false);
+  };
+  const SceneInfo nested = scene({"b/x.1/f.jpg", "a.b/f", "a/f.png"});
+  CHECK(nested.cameras[0].name == "b/x.1/f" && nested.cameras[1].name == "a.b/f" && nested.cameras[2].name == "a/f");
+  CHECK(nested.cameras[0].image_path.ends_with("/b/x.1/f.jpg"));
+  for (const char* bad : {"../f.jpg", "a/../../f.jpg", "/f.jpg", "C:/f.jpg", "a//f.jpg", "a\\f.jpg", ""}) {
+    bool refused = false;
+    try { scene({bad, "g.jpg"}); } catch (const std::exception&) { refused = true; }
+    CHECK(refused);
+  }
+
   std::vector<uint8_t> rgb(7 * 5 * 3);
   std::iota(rgb.begin(), rgb.end(), uint8_t(3));
   writePng(dir + "/a.png", 7, 5, rgb.data());
   const auto images = loadImages({dir + "/a.png", dir + "/a.png"}, 1);
   CHECK(images[1].width == 7 && images[1].height == 5 && images[1].rgb == rgb);
+
+  // Undistortion, against COLMAP's OPENCV formula, on an image that is linear in x and y.
+  Lens lens;
+  lens.active = true; lens.width = 200; lens.height = 120; lens.fx = 150; lens.fy = 140; lens.cx = 103; lens.cy = 58;
+  lens.k1 = -0.1; lens.k2 = 0.02; lens.p1 = 0.002; lens.p2 = -0.001;
+  std::vector<uint8_t> ramp;
+  for (int y = 0; y < 120; ++y) for (int x = 0; x < 200; ++x) for (int v : {x, y * 2, 7}) ramp.push_back(uint8_t(v));
+  writePng(dir + "/ramp.png", 200, 120, ramp.data());
+  const Image flat = loadImage(dir + "/ramp.png", 1, lens);
+  double lens_error = 0;
+  for (int y = 0; y < 120; ++y) for (int x = 0; x < 200; ++x) {
+    const double a = (x + 0.5 - 100) / 150, b = (y + 0.5 - 60) / 140, r = a * a + b * b, k = -0.1 * r + 0.02 * r * r;
+    const double u = 150 * (a + a * k + 2 * 0.002 * a * b - 0.001 * (r + 2 * a * a)) + 103 - 0.5;
+    const double v = 140 * (b + b * k - 2 * 0.001 * a * b + 0.002 * (r + 2 * b * b)) + 58 - 0.5;
+    const uint8_t* c = &flat.rgb[(y * 200 + x) * 3];
+    lens_error = std::max({lens_error, std::abs(c[0] - std::clamp(u, 0.0, 199.0)),
+                           std::abs(c[1] - 2 * std::clamp(v, 0.0, 119.0)), std::abs(c[2] - 7.0)});
+  }
+  CHECK(lens_error < 0.51);
 
   if (!getenv("INSTANTGS_TEST_NO_GPU")) {  // set on build machines without a Vulkan driver
     Context ctx;

@@ -219,8 +219,38 @@ Image resize(const Image& in, int width, int height) {
 
 }  // namespace
 
-Image loadImage(const std::string& path, int resolution) {
+std::array<double, 2> Lens::source(double u, double v) const {
+  const double x = (u - 0.5 * width) / (fx * zoom), y = (v - 0.5 * height) / (fy * zoom);
+  const double r2 = x * x + y * y, radial = 1 + r2 * (k1 + r2 * k2);
+  return {fx * (x * radial + 2 * p1 * x * y + p2 * (r2 + 2 * x * x)) + cx,
+          fy * (y * radial + 2 * p2 * x * y + p1 * (r2 + 2 * y * y)) + cy};
+}
+
+static Image undistort(const Image& in, const Lens& lens) {
+  Image out{in.width, in.height, std::vector<uint8_t>(in.rgb.size())};
+  const double sx = double(lens.width) / in.width, sy = double(lens.height) / in.height;
+  uint8_t* d = out.rgb.data();
+  for (int y = 0; y < in.height; ++y)
+    for (int x = 0; x < in.width; ++x, d += 3) {
+      const auto [u, v] = lens.source((x + 0.5) * sx, (y + 0.5) * sy);
+      const float fx = std::clamp(float(u / sx - 0.5), 0.0f, float(in.width - 1));
+      const float fy = std::clamp(float(v / sy - 0.5), 0.0f, float(in.height - 1));
+      const int x0 = int(fx), y0 = int(fy), right = x0 + 1 < in.width ? 3 : 0;
+      const size_t down = y0 + 1 < in.height ? size_t(in.width) * 3 : 0;
+      const float wx = fx - float(x0), wy = fy - float(y0);
+      const uint8_t* s = &in.rgb[(size_t(y0) * in.width + x0) * 3];
+      for (int c = 0; c < 3; ++c) {
+        const float top = s[c] + wx * (s[c + right] - s[c]);
+        const float bottom = s[down + c] + wx * (s[down + c + right] - s[down + c]);
+        d[c] = uint8_t(top + wy * (bottom - top) + 0.5f);
+      }
+    }
+  return out;
+}
+
+Image loadImage(const std::string& path, int resolution, const Lens& lens) {
   Image image = decode(path);
+  if (lens.active) image = undistort(image, lens);  // before the downscale, which hides the interpolation
   int w, h;
   if (resolution == 1 || resolution == 2 || resolution == 4 || resolution == 8) {
     h = std::max(1, int(std::nearbyint(double(image.height) / resolution)));  // ties to even, as Python's round
@@ -233,7 +263,7 @@ Image loadImage(const std::string& path, int resolution) {
   return resize(image, w, h);
 }
 
-std::vector<Image> loadImages(const std::vector<std::string>& paths, int resolution) {
+static std::vector<Image> loadAll(const std::vector<std::string>& paths, const std::vector<Lens>& lenses, int resolution) {
   std::vector<Image> images(paths.size());
   std::atomic<size_t> next{0};
   std::exception_ptr error;
@@ -241,7 +271,7 @@ std::vector<Image> loadImages(const std::vector<std::string>& paths, int resolut
   const auto work = [&] {
     for (size_t i; (i = next++) < paths.size();) {
       try {
-        images[i] = loadImage(paths[i], resolution);
+        images[i] = loadImage(paths[i], resolution, lenses.empty() ? Lens{} : lenses[i]);
       } catch (...) {
         const std::lock_guard<std::mutex> lock(mutex);
         if (!error) error = std::current_exception();
@@ -256,6 +286,17 @@ std::vector<Image> loadImages(const std::vector<std::string>& paths, int resolut
   for (auto& t : threads) t.join();
   if (error) std::rethrow_exception(error);
   return images;
+}
+
+std::vector<Image> loadImages(const std::vector<std::string>& paths, int resolution) {
+  return loadAll(paths, {}, resolution);
+}
+
+std::vector<Image> loadImages(const SceneInfo& s, const std::vector<int>& cameras, int resolution) {
+  std::vector<std::string> paths;
+  std::vector<Lens> lenses;
+  for (int i : cameras) { paths.push_back(s.cameras[i].image_path); lenses.push_back(s.cameras[i].lens); }
+  return loadAll(paths, lenses, resolution);
 }
 
 void writePng(const std::string& path, int width, int height, const uint8_t* rgb) {

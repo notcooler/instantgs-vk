@@ -13,9 +13,20 @@ struct PointCloud {
   size_t size() const { return xyz.size() / 3; }
 };
 
+// COLMAP's OPENCV lens (RADIAL and SIMPLE_RADIAL are special cases) of an image file that is undistorted when loaded.
+struct Lens {
+  bool active = false;
+  double fx = 0, fy = 0, cx = 0, cy = 0, k1 = 0, k2 = 0, p1 = 0, p2 = 0;  // in pixels of width x height
+  int width = 0, height = 0;
+  double zoom = 1;                 // the undistorted camera has focal lengths fx * zoom, fy * zoom and a central axis
+  // Position in the file of the undistorted pixel position (u, v); pixel centres are at 0.5.
+  std::array<double, 2> source(double u, double v) const;
+};
+
 struct CameraInfo {
   std::string name;                // image name without extension
   std::string image_path;
+  Lens lens;
   int width = 0, height = 0;       // COLMAP size
   double fovx = 0, fovy = 0;
   std::array<double, 9> R{};       // as upstream (camera-to-world rotation, row-major)
@@ -35,8 +46,9 @@ struct SceneInfo {
 SceneInfo readColmapScene(const std::string& path, const std::string& images, bool eval, bool need_points);
 GpuCamera gpuCamera(const CameraInfo& info, int width, int height);
 // Decodes JPEG/PNG and resizes as upstream utils/image_prefetch.py (same target size rule and PIL resampling filter).
-Image loadImage(const std::string& path, int resolution);
+Image loadImage(const std::string& path, int resolution, const Lens& lens = {});
 std::vector<Image> loadImages(const std::vector<std::string>& paths, int resolution);  // thread pool
+std::vector<Image> loadImages(const SceneInfo& s, const std::vector<int>& cameras, int resolution);  // undistorted
 void writePng(const std::string& path, int width, int height, const uint8_t* rgb);
 
 // Host copy of a trained model.
