@@ -1,7 +1,9 @@
 // Splat evaluation shared by blend and backward, so both see the same alphas. One invocation per pixel of a tile;
 // splats are fetched in rounds of 128, one per invocation.
 layout(local_size_x = 16, local_size_y = 8) in;
-const uint ROUND = 128u;
+#ifndef ROUND
+#define ROUND 128u
+#endif
 const float STOP_TRANSMITTANCE = 1.0 / 8192.0;
 
 shared vec4 s_factor[ROUND];   // Cholesky factor s, w, t of the negated conic; log2 opacity
