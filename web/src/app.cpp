@@ -21,7 +21,9 @@ template <class F> int guarded(F&& work) {
   } catch (const std::exception& e) {
     Json j = Json::object();
     j["type"] = Json::of(std::string("error"));
-    j["message"] = Json::of(std::string(e.what()));
+    std::string message = e.what();
+    for (size_t at; (at = message.find("/scene/")) != std::string::npos;) message.erase(at, 7);
+    j["message"] = Json::of(message);
     sendEvent(j.dump(0));
     return 1;
   }
@@ -68,16 +70,17 @@ EMSCRIPTEN_KEEPALIVE int appOpen() {
 EMSCRIPTEN_KEEPALIVE int appScene(const char* options) {
   return guarded([&] {
     app.opt = optionsOf(options);
-    app.scene = readColmapScene("/scene", app.opt.images, app.opt.eval, true);
+    app.scene.read(app.opt, true);
+    const SceneInfo& scene = app.scene.info;
     Json j = Json::object();
     j["type"] = Json::of(std::string("scene"));
-    j["photos"] = Json::of(double(app.scene.cameras.size()));
-    j["points"] = Json::of(double(app.scene.points.size()));
-    j["width"] = Json::of(double(app.scene.cameras.empty() ? 0 : app.scene.cameras[0].width));
-    j["height"] = Json::of(double(app.scene.cameras.empty() ? 0 : app.scene.cameras[0].height));
-    j["radius"] = Json::of(app.scene.radius);
+    j["photos"] = Json::of(double(scene.cameras.size()));
+    j["points"] = Json::of(double(scene.points.size()));
+    j["width"] = Json::of(double(scene.cameras.empty() ? 0 : scene.cameras[0].width));
+    j["height"] = Json::of(double(scene.cameras.empty() ? 0 : scene.cameras[0].height));
+    j["radius"] = Json::of(scene.radius);
     Json cameras = Json::array();
-    for (const CameraInfo& c : app.scene.cameras) {
+    for (const CameraInfo& c : scene.cameras) {
       const GpuCamera g = gpuCamera(c, c.width, c.height);
       Json k = Json::object();
       k["name"] = Json::of(c.name);
@@ -89,6 +92,7 @@ EMSCRIPTEN_KEEPALIVE int appScene(const char* options) {
       cameras.items.push_back(k);
     }
     j["cameras"] = cameras;
+    app.scene.describeMemory(app.opt, j);
     sendEvent(j.dump(0));
   });
 }
@@ -97,20 +101,32 @@ EMSCRIPTEN_KEEPALIVE int appTrain(const char* options) {
   return guarded([&] {
     app.opt = optionsOf(options);
     app.model = Model{};
-    app.scene = readColmapScene("/scene", app.opt.images, app.opt.eval, true);
+    app.scene.read(app.opt, false);
+    const SceneInfo& scene = app.scene.info;
     PyRandom rng(app.opt.seed);
-    rng.shuffle(app.scene.train);
-    rng.shuffle(app.scene.test);
-    progress("photos", 0, double(app.scene.train.size()));
-    std::vector<TrainView> views = loadTrainViews(app.scene, app.scene.train, app.opt.resolution);
+    std::vector<int> train = scene.train, test = scene.test;
+    rng.shuffle(train);
+    rng.shuffle(test);  // not used, but `instantgs train` draws these numbers too
+    const double photos = double(train.size());
+    progress("photos", 0, photos);
+    const auto views = trainViews(scene, train, app.scene.filesOf(train), app.opt.resolution);
+    PhotoReader reader(app.scene, train, app.opt.resolution);
     app.ctx->peak_allocated = app.ctx->allocated;
-    const TrainResult r = trainModel(*app.ctx, app.model, app.opt, app.scene.points, app.scene.radius, std::move(views),
-                                     rng, [&](const TrainStep& s) {
-      app.sh_degree = s.sh_degree;
-      app.view->draw(app.model, s.sh_degree, app.opt, app.scene.radius);
-      if (s.iteration % 10 == 0) progress("training", s.iteration, app.opt.iterations, app.model.count);
-      return !EM_ASM_INT({ return Module.app.stopping() ? 1 : 0; });
-    });
+    TrainResult r;
+    try {
+      r = trainModel(*app.ctx, app.model, app.opt, scene.points, scene.radius, views, [&](size_t row) {
+        Image image = reader.next();
+        progress("photos", double(row + 1), photos);
+        return image;
+      }, rng, [&](const TrainStep& s) {
+        app.sh_degree = s.sh_degree;
+        app.view->draw(app.model, s.sh_degree, app.opt, scene.radius);
+        if (s.iteration % 10 == 0) progress("training", s.iteration, app.opt.iterations, app.model.count);
+        return !EM_ASM_INT({ return Module.app.stopping() ? 1 : 0; });
+      });
+    } catch (const LoadingStopped&) {
+      r.stopped = true;
+    }
     Json j = Json::object();
     j["type"] = Json::of(std::string("trained"));
     j["seconds"] = Json::of(r.train_seconds);
@@ -125,7 +141,7 @@ EMSCRIPTEN_KEEPALIVE int appTrain(const char* options) {
 EMSCRIPTEN_KEEPALIVE int appRender() {
   bool drawn = false;
   const int result = guarded([&] {
-    if (app.model.count) drawn = app.view->draw(app.model, app.sh_degree, app.opt, app.scene.radius);
+    if (app.model.count) drawn = app.view->draw(app.model, app.sh_degree, app.opt, app.scene.info.radius);
   });
   return result ? result : drawn ? 0 : 2;
 }

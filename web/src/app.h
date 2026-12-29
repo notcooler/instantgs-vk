@@ -3,8 +3,10 @@
 #pragma once
 #include <memory>
 #include <string>
+#include <vector>
 #include "core/gpu.h"
 #include "data/dataset.h"
+#include "data/json.h"
 #include "raster/raster.h"
 #include "train/trainer.h"
 
@@ -24,10 +26,36 @@ private:
   uint64_t frame = 0;  // submission of the last picture, 0: none is under way
 };
 
+// The COLMAP files under /scene, kept from one training to the next.
+struct LoadedScene {
+  SceneInfo info;
+  std::vector<ImageSize> files;  // sizes of the photo files, one per camera
+  std::string images;            // the options it was read with
+  bool eval = false;
+
+  // Reads them unless that was done with the same options; again: the page has chosen other files.
+  void read(const TrainOptions& opt, bool again);
+  std::vector<ImageSize> filesOf(const std::vector<int>& cameras) const;
+  void describeMemory(const TrainOptions& opt, Json& event) const;  // adds estimateBytes and estimates
+};
+
+struct LoadingStopped {};  // thrown when the page stops a training that is still loading photos
+
+// The photos of the given cameras in order, decoded by the page's workers.
+class PhotoReader {
+public:
+  PhotoReader(const LoadedScene& scene, const std::vector<int>& cameras, int resolution);
+  ~PhotoReader();
+  Image next();
+
+private:
+  size_t left;
+};
+
 struct App {
   std::unique_ptr<Context> ctx;
   TrainOptions opt;
-  SceneInfo scene;
+  LoadedScene scene;
   Model model;           // the result of the last training
   int sh_degree = 0;
   std::unique_ptr<LiveView> view;

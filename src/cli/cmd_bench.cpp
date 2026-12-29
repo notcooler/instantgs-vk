@@ -235,7 +235,8 @@ void checkTraining(Context& ctx, const std::string& precision, Checks& checks) {
     }
     Model model;
     PyRandom rng(0);
-    trainModel(ctx, model, t, s.scene.points, s.scene.radius, s.train, rng, {});
+    trainModel(ctx, model, t, s.scene.points, s.scene.radius, s.train,
+               [&](size_t row) { return s.train_images[row]; }, rng, {});
     count = model.count;
     result[pass] = psnr(ctx, model, t, s.scene, s.test);
   }
@@ -248,11 +249,12 @@ void checkTraining(Context& ctx, const std::string& precision, Checks& checks) {
 struct Run { double train = 0, structure = 0; uint64_t peak = 0; int replays = 0; uint32_t gaussians = 0; };
 
 Run trainOnce(Context& ctx, Model& model, const TrainOptions& opt, const SceneInfo& scene,
-              const std::vector<TrainView>& views, PyRandom rng) {
+              const std::vector<TrainView>& views, const std::vector<Image>& images, PyRandom rng) {
   model = Model{};
   ctx.waitIdle();
   ctx.peak_allocated = ctx.allocated;
-  const TrainResult r = trainModel(ctx, model, opt, scene.points, scene.radius, views, rng, {});
+  const TrainResult r = trainModel(ctx, model, opt, scene.points, scene.radius, views,
+                                   [&](size_t row) { return images[row]; }, rng, {});
   return {r.train_seconds, r.structure_tensor_seconds, r.peak_bytes, r.replays, model.count};
 }
 
@@ -298,8 +300,9 @@ struct Summary {
 
 // Fills j and calls save after every run, so that a lost device still leaves the runs before it.
 void benchPrecision(const BenchOptions& o, const std::string& precision, const SceneInfo& scene,
-                    const std::vector<TrainView>& views, const std::vector<Image>& test, const PyRandom& rng,
-                    Summary& s, Json& j, const std::function<void()>& save) {
+                    const std::vector<TrainView>& views, const std::vector<Image>& images,
+                    const std::vector<Image>& test, const PyRandom& rng, Summary& s, Json& j,
+                    const std::function<void()>& save) {
   TrainOptions opt = o.train;
   opt.precision = precision;
   // Pipelines are created at first use and live as long as the Context, so one identical run in the same Context
@@ -308,7 +311,7 @@ void benchPrecision(const BenchOptions& o, const std::string& precision, const S
   ctx.profile = false;
   Model model;
   printf("[%s] warm-up", precision.c_str()); fflush(stdout);
-  const Run warm = trainOnce(ctx, model, opt, scene, views, rng);
+  const Run warm = trainOnce(ctx, model, opt, scene, views, images, rng);
   s.warmup = warm.train;
   j["warmup"] = toJson(warm);
   save();
@@ -316,7 +319,7 @@ void benchPrecision(const BenchOptions& o, const std::string& precision, const S
   j["runs"] = Json::array();
   for (int r = 0; r < o.runs; ++r) {
     printf(", run %d", r + 1); fflush(stdout);
-    s.last = trainOnce(ctx, model, opt, scene, views, rng);
+    s.last = trainOnce(ctx, model, opt, scene, views, images, rng);
     times.push_back(s.last.train);
     j["runs"].items.push_back(toJson(s.last));
     save();
@@ -336,7 +339,7 @@ void benchPrecision(const BenchOptions& o, const std::string& precision, const S
   printf(", profile"); fflush(stdout);
   ctx.zone_ms.clear();
   ctx.profile = true;
-  const Run profiled = trainOnce(ctx, model, opt, scene, views, rng);
+  const Run profiled = trainOnce(ctx, model, opt, scene, views, images, rng);
   // Timestamps are collected when a command buffer is reused.
   for (int i = 0; i < Context::kFramesInFlight; ++i) ctx.run([](Cmd&) {});
   ctx.profile = false;
@@ -422,7 +425,7 @@ int cmdBench(const Args& a) {
 
   SceneInfo scene;
   std::vector<TrainView> views;
-  std::vector<Image> test;
+  std::vector<Image> images, test;  // in memory: every run reads them again
   PyRandom rng(o.train.seed);
   if (!o.check_only) {
     puts("");
@@ -430,14 +433,16 @@ int cmdBench(const Args& a) {
       Context ctx;
       ctx.profile = false;
       SyntheticScene s = makeSyntheticScene(ctx, o.gaussians, o.views, o.width, o.height);
-      scene = std::move(s.scene); views = std::move(s.train); test = std::move(s.test);
+      scene = std::move(s.scene); views = std::move(s.train);
+      images = std::move(s.train_images); test = std::move(s.test);
     } else {
       scene = readColmapScene(std::filesystem::absolute(o.train.source_path).lexically_normal().string(),
                               o.train.images, true, true);
       rng.shuffle(scene.train);  // the same order and random state as `instantgs train`
       rng.shuffle(scene.test);
-      views = loadTrainViews(scene, scene.train, o.train.resolution);
-      for (auto& v : loadTrainViews(scene, scene.test, o.train.resolution)) test.push_back(std::move(v.image));
+      views = trainViews(scene, scene.train, readImageSizes(scene, scene.train), o.train.resolution);
+      images = loadImages(scene, scene.train, o.train.resolution);
+      test = loadImages(scene, scene.test, o.train.resolution);
     }
   }
   std::vector<Summary> all;
@@ -453,12 +458,12 @@ int cmdBench(const Args& a) {
     s["name"] = Json::of(name);
     s["train_views"] = integer(views.size()); s["test_views"] = integer(test.size());
     s["points"] = integer(scene.points.size());
-    s["width"] = integer(uint64_t(views[0].image.width)); s["height"] = integer(uint64_t(views[0].image.height));
+    s["width"] = integer(uint64_t(views[0].width)); s["height"] = integer(uint64_t(views[0].height));
     report["scene"] = s;
     report["iterations"] = integer(uint64_t(o.train.iterations));
     report["train_args"] = o.train_args;
     printf("Scene %s: %zu training views, %zu held out, %dx%d, %zu points, %d iterations\n", name.c_str(), views.size(),
-           test.size(), views[0].image.width, views[0].image.height, scene.points.size(), o.train.iterations);
+           test.size(), views[0].width, views[0].height, scene.points.size(), o.train.iterations);
     report["results"] = Json::array();
     for (auto& p : o.precisions) {
       Summary summary;
@@ -468,7 +473,7 @@ int cmdBench(const Args& a) {
       report["results"].items.push_back(entry);
       Json& j = report["results"].items.back();
       try {
-        benchPrecision(o, p, scene, views, test, rng, summary, j, save);
+        benchPrecision(o, p, scene, views, images, test, rng, summary, j, save);
       } catch (const std::exception& e) {  // out of memory or a lost device: the other precision may still run
         puts("");
         summary.error = e.what();

@@ -33,14 +33,19 @@ void trainScene(Context& ctx, TrainOptions opt) {
   rng.shuffle(scene.test);
   if (!opt.quiet) printf("Number of points at initialisation: %zu\nLoading %zu training cameras\n", scene.points.size(),
                          scene.train.size());
-  std::vector<TrainView> views = loadTrainViews(scene, scene.train, opt.resolution);
+  const std::vector<TrainView> views = trainViews(scene, scene.train, readImageSizes(scene, scene.train),
+                                                  opt.resolution);
+  ImageStream images(scene, scene.train, opt.resolution);
 
   Model model;
   ctx.peak_allocated = ctx.allocated;
   ctx.zone_ms.clear();
   ProgressBar bar(opt.iterations - 1, "Training progress", opt.quiet);
-  const TrainResult r = trainModel(ctx, model, opt, scene.points, scene.radius, std::move(views), rng,
-                                   [&](const TrainStep& s) { if (s.iteration % 100 == 0) bar.set(s.iteration); return true; });
+  const TrainResult r = trainModel(ctx, model, opt, scene.points, scene.radius, views,
+                                   [&](size_t) { return images.next(); }, rng, [&](const TrainStep& s) {
+    if (s.iteration % 100 == 0) bar.set(s.iteration);
+    return true;
+  });
   bar.close();
   const std::string method = "ours_" + std::to_string(opt.iterations);
   if (!opt.quiet) {

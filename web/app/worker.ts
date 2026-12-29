@@ -2,6 +2,7 @@
 import factory from '../build/app.js';
 import { Gpu } from '../src/gpu.ts';
 import { Presenter } from '../src/present.ts';
+import { PhotoLoader } from './decode.ts';
 import type { FromWorker, ToWorker, View } from './protocol.ts';
 
 const files = import.meta.glob('../shaders/**/*.wgsl', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -17,6 +18,7 @@ const gpu = new Gpu(sources, () => module.HEAPU8);
 const host = {
   event: (json: string) => send(JSON.parse(json)),
   stopping: () => stopping,
+  photos: new PhotoLoader(() => module),
   view(at: number) {
     if (!view || !(moved || (training && performance.now() - drawn > MAX_AGE))) return false;
     moved = false;
@@ -65,8 +67,8 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
       run(async () => { mount(data.files); await call('appScene', ['string'], [data.options.join('\n')]); });
       break;
     case 'train':
+      stopping = false;
       run(async () => {
-        stopping = false;
         training = true;
         await call('appTrain', ['string'], [data.options.join('\n')]);
         training = false;
@@ -74,7 +76,10 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
         renderSoon();
       });
       break;
-    case 'stop': stopping = true; break;
+    case 'stop':
+      stopping = true;
+      host.photos.close();
+      break;
     case 'view':
       view = data.view;
       moved = true;

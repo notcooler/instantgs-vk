@@ -44,6 +44,15 @@ target_link_libraries(app PRIVATE igs)
 target_link_options(app PRIVATE --no-entry
   -sJSPI_EXPORTS=appOpen,appScene,appTrain,appRender,appSave -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8,WORKERFS)
 
+# The module of the photo decoding workers: no GPU, no files.
+add_executable(decode src/decode.cpp ${ROOT}/src/data/image.cpp ${ROOT}/src/data/json.cpp ${ROOT}/src/core/platform.cpp)
+target_include_directories(decode PRIVATE ${ROOT}/src ${ROOT}/third_party src)
+target_compile_options(decode PRIVATE -fwasm-exceptions -msimd128 -Wall)
+target_link_options(decode PRIVATE -fwasm-exceptions --no-entry -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=worker
+  -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=4GB -sABORTING_MALLOC=0 -sEXPORTED_FUNCTIONS=_malloc,_free
+  -sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPU8)
+add_dependencies(app decode)
+
 file(GLOB TESTS CONFIGURE_DEPENDS ${ROOT}/tests/*.cpp)
 foreach(t ${TESTS})
   get_filename_component(n ${t} NAME_WE)

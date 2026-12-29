@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cfenv>
 #include <cmath>
+#include <condition_variable>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -89,11 +90,11 @@ void upsampleRow(const stbi_uc* data, int stride, int cw, int ch, int hs, int vs
 }
 
 // Grey and YCbCr files; false leaves RGB, CMYK and unusual samplings to stb_image.
-bool decodeJpeg(const std::string& file, Image& out) {
+bool decodeJpeg(std::span<const uint8_t> file, Image& out) {
   auto s = std::make_unique<stbi__context>();
   auto z = std::make_unique<stbi__jpeg>();
   memset(z.get(), 0, sizeof(stbi__jpeg));
-  stbi__start_mem(s.get(), reinterpret_cast<const stbi_uc*>(file.data()), int(file.size()));
+  stbi__start_mem(s.get(), file.data(), int(file.size()));
   z->s = s.get();
   s->img_n = 0;
   stbi__setup_jpeg(z.get());
@@ -137,19 +138,18 @@ bool decodeJpeg(const std::string& file, Image& out) {
   return true;
 }
 
-Image decode(const std::string& path) {
-  const std::string file = readTextFile(path);
+Image decode(std::span<const uint8_t> file, const std::string& name) {
   Image image;
-  if (file.size() > 2 && uint8_t(file[0]) == 0xFF && uint8_t(file[1]) == 0xD8 && decodeJpeg(file, image))
-    return image;
+  if (file.size() > 2 && file[0] == 0xFF && file[1] == 0xD8 && decodeJpeg(file, image)) return image;
   int channels = 0;
-  stbi_uc* data = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(file.data()), int(file.size()), &image.width,
-                                        &image.height, &channels, 3);
-  if (!data) throw std::runtime_error(path + ": cannot decode image: " + stbi_failure_reason());
+  stbi_uc* data = stbi_load_from_memory(file.data(), int(file.size()), &image.width, &image.height, &channels, 3);
+  if (!data) throw std::runtime_error(name + ": cannot decode image: " + stbi_failure_reason());
   image.rgb.assign(data, data + size_t(image.width) * image.height * 3);
   stbi_image_free(data);
   return image;
 }
+
+std::span<const uint8_t> bytesOf(const std::string& s) { return {reinterpret_cast<const uint8_t*>(s.data()), s.size()}; }
 
 // Pillow's bicubic resampling with 8-bit intermediate and 22-bit weights.
 constexpr int kWeightBits = 22;
@@ -185,7 +185,6 @@ struct Weights {
 };
 
 Image resize(const Image& in, int width, int height) {
-  if (in.width == width && in.height == height) return in;
   const Weights h(in.width, width), v(in.height, height);
   std::vector<uint8_t> middle(size_t(width) * in.height * 3);
   constexpr int half = 1 << (kWeightBits - 1);
@@ -248,55 +247,147 @@ static Image undistort(const Image& in, const Lens& lens) {
   return out;
 }
 
-Image loadImage(const std::string& path, int resolution, const Lens& lens) {
-  Image image = decode(path);
-  if (lens.active) image = undistort(image, lens);  // before the downscale, which hides the interpolation
-  int w, h;
-  if (resolution == 1 || resolution == 2 || resolution == 4 || resolution == 8) {
-    h = std::max(1, int(std::nearbyint(double(image.height) / resolution)));  // ties to even, as Python's round
-    w = std::max(1, int(std::nearbyint(double(image.width) / resolution)));
-  } else {
-    const double scale = resolution != -1 ? double(image.width) / resolution : std::max(1.0, image.width / 1600.0);
-    h = std::max(1, int(image.height / scale));
-    w = int(image.width / scale);
-  }
-  return resize(image, w, h);
+ImageSize targetSize(ImageSize file, int resolution) {
+  if (resolution == 1 || resolution == 2 || resolution == 4 || resolution == 8)  // ties to even, as Python's round
+    return {std::max(1, int(std::nearbyint(double(file.width) / resolution))),
+            std::max(1, int(std::nearbyint(double(file.height) / resolution)))};
+  const double scale = resolution != -1 ? double(file.width) / resolution : std::max(1.0, file.width / 1600.0);
+  return {int(file.width / scale), std::max(1, int(file.height / scale))};
 }
 
-static std::vector<Image> loadAll(const std::vector<std::string>& paths, const std::vector<Lens>& lenses, int resolution) {
-  std::vector<Image> images(paths.size());
+Image decodeImage(std::span<const uint8_t> file, const std::string& name, int resolution, const Lens& lens) {
+  Image image = decode(file, name);
+  if (lens.active) image = undistort(image, lens);  // before the downscale, which hides the interpolation
+  const ImageSize size = targetSize({image.width, image.height}, resolution);
+  if (size.width == image.width && size.height == image.height) return image;
+  return resize(image, size.width, size.height);
+}
+
+Image loadImage(const std::string& path, int resolution, const Lens& lens) {
+  return decodeImage(bytesOf(readTextFile(path)), path, resolution, lens);
+}
+
+ImageSize readImageSize(const std::string& path) {
+  const std::unique_ptr<FILE, int (*)(FILE*)> f(fopen(path.c_str(), "rb"), &fclose);
+  if (!f) throw std::runtime_error("cannot open " + path);
+  std::string head(size_t(64) << 10, '\0');  // nearly always enough; large metadata can come first
+  head.resize(fread(head.data(), 1, head.size(), f.get()));
+  ImageSize size;
+  int channels = 0;
+  const auto parse = [&](const std::string& s) {
+    return stbi_info_from_memory(bytesOf(s).data(), int(s.size()), &size.width, &size.height, &channels) != 0;
+  };
+  if (!parse(head) && !parse(readTextFile(path)))
+    throw std::runtime_error(path + ": cannot decode image: " + stbi_failure_reason());
+  return size;
+}
+
+// work(0) .. work(n - 1) on all cores; rethrows the first error.
+template <class F> static void parallelFor(size_t n, const F& work) {
   std::atomic<size_t> next{0};
   std::exception_ptr error;
   std::mutex mutex;
-  const auto work = [&] {
-    for (size_t i; (i = next++) < paths.size();) {
+  const auto run = [&] {
+    for (size_t i; (i = next++) < n;) {
       try {
-        images[i] = loadImage(paths[i], resolution, lenses.empty() ? Lens{} : lenses[i]);
+        work(i);
       } catch (...) {
         const std::lock_guard<std::mutex> lock(mutex);
         if (!error) error = std::current_exception();
-        next = paths.size();
+        next = n;
       }
     }
   };
-  const size_t n = std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), paths.size());
   std::vector<std::thread> threads;
-  for (size_t i = 1; i < n; ++i) threads.emplace_back(work);
-  work();
+  for (size_t i = 1; i < std::min<size_t>(std::thread::hardware_concurrency(), n); ++i) threads.emplace_back(run);
+  run();
   for (auto& t : threads) t.join();
   if (error) std::rethrow_exception(error);
-  return images;
+}
+
+std::vector<ImageSize> readImageSizes(const SceneInfo& s, const std::vector<int>& cameras) {
+  std::vector<ImageSize> sizes(cameras.size());
+  parallelFor(sizes.size(), [&](size_t i) { sizes[i] = readImageSize(s.cameras[cameras[i]].image_path); });
+  return sizes;
 }
 
 std::vector<Image> loadImages(const std::vector<std::string>& paths, int resolution) {
-  return loadAll(paths, {}, resolution);
+  std::vector<Image> images(paths.size());
+  parallelFor(images.size(), [&](size_t i) { images[i] = loadImage(paths[i], resolution); });
+  return images;
 }
 
 std::vector<Image> loadImages(const SceneInfo& s, const std::vector<int>& cameras, int resolution) {
-  std::vector<std::string> paths;
-  std::vector<Lens> lenses;
-  for (int i : cameras) { paths.push_back(s.cameras[i].image_path); lenses.push_back(s.cameras[i].lens); }
-  return loadAll(paths, lenses, resolution);
+  std::vector<Image> images(cameras.size());
+  parallelFor(images.size(), [&](size_t i) {
+    const CameraInfo& c = s.cameras[cameras[i]];
+    images[i] = loadImage(c.image_path, resolution, c.lens);
+  });
+  return images;
+}
+
+struct ImageStream::Impl {
+  struct Slot { bool ready = false; Image image; std::exception_ptr error; };
+  const SceneInfo& scene;
+  std::vector<int> cameras;
+  int resolution;
+  size_t ahead = 0, claimed = 0, taken = 0;
+  bool closed = false;
+  std::vector<Slot> slots;
+  std::mutex mutex;
+  std::condition_variable decoded, wanted;
+  std::vector<std::thread> threads;
+
+  Image load(size_t i) const {
+    const CameraInfo& c = scene.cameras[cameras[i]];
+    return loadImage(c.image_path, resolution, c.lens);
+  }
+  void work() {
+    std::unique_lock lock(mutex);
+    for (;;) {
+      wanted.wait(lock, [&] { return closed || claimed == slots.size() || claimed < taken + ahead; });
+      if (closed || claimed == slots.size()) return;
+      const size_t i = claimed++;
+      lock.unlock();
+      Slot s{true, {}, {}};
+      try { s.image = load(i); } catch (...) { s.error = std::current_exception(); }
+      lock.lock();
+      slots[i] = std::move(s);
+      decoded.notify_all();
+    }
+  }
+};
+
+ImageStream::ImageStream(const SceneInfo& scene, std::vector<int> cameras, int resolution)
+    : impl(new Impl{scene, std::move(cameras), resolution}) {
+  Impl& s = *impl;
+  s.slots.resize(s.cameras.size());
+  const size_t cores = std::thread::hardware_concurrency();
+  s.ahead = 2 * cores;
+  // WebAssembly reports one core and cannot start threads: next() decodes there.
+  for (size_t i = 0; cores > 1 && i < std::min(cores, s.slots.size()); ++i) s.threads.emplace_back([&s] { s.work(); });
+}
+
+ImageStream::~ImageStream() {
+  {
+    const std::lock_guard<std::mutex> lock(impl->mutex);
+    impl->closed = true;
+  }
+  impl->wanted.notify_all();
+  for (auto& t : impl->threads) t.join();
+}
+
+Image ImageStream::next() {
+  Impl& s = *impl;
+  if (s.taken == s.slots.size()) throw std::logic_error("ImageStream: no image is left");
+  if (s.threads.empty()) return s.load(s.taken++);
+  std::unique_lock lock(s.mutex);
+  Impl::Slot& slot = s.slots[s.taken];
+  s.decoded.wait(lock, [&] { return slot.ready; });
+  ++s.taken;
+  s.wanted.notify_all();
+  if (slot.error) std::rethrow_exception(slot.error);
+  return std::move(slot.image);
 }
 
 void writePng(const std::string& path, int width, int height, const uint8_t* rgb) {

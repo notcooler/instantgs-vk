@@ -20,13 +20,18 @@ export type ToWorker =
   | { type: 'view'; view: View }                               // whenever the camera or the canvas size changes
   | { type: 'save'; format: 'standard' | 'instantgs' };
 
+/** GPU memory that training is expected to need at `-r resolution`, where the photos have width x height pixels.
+ *  estimateBytes of the scene event is for the options sent. Within 7% of the real peak for truck, train, drjohnson and
+ *  playroom at -r 1, 2, 4 and 8. The live view (about 0.1 to 0.3 GB) and the browser come on top. */
+export interface MemoryEstimate { resolution: number; width: number; height: number; bytes: number }
 export interface SceneCamera { name: string; view: number[]; tanX: number; tanY: number }
 
 export type FromWorker =
   | { type: 'ready'; gpu: string; version: string }
   | { type: 'scene'; photos: number; points: number; width: number; height: number; radius: number;
-      cameras: SceneCamera[] }
+      cameras: SceneCamera[]; estimateBytes?: number; estimates?: MemoryEstimate[] }
   | { type: 'progress'; phase: 'photos' | 'training'; done: number; total: number; gaussians: number }
+  // stopped while loading photos: gaussians is 0 and there is no model to show or save
   | { type: 'trained'; seconds: number; gaussians: number; peakBytes: number; stopped: boolean }
   | { type: 'saved'; name: string; data: Blob }
   | { type: 'error'; message: string }

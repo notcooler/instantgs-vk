@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include "core/primitives.h"
 #include "train/packed.h"
 
@@ -45,6 +46,18 @@ void allocateModel(Context& ctx, Model& m, uint32_t capacity, bool training) {
   }
   for (auto& f : fields) *f.buffer = ctx.buffer(DeviceSize(capacity) * f.words * 4);
   ctx.run([&](Cmd& c) { for (auto& f : fields) c.fill(*f.buffer, 0); });
+}
+
+uint64_t trainingRowBytes(bool packed, bool probes) {
+  Model m;
+  m.packed = packed;
+  uint64_t words = 0;
+  std::set<uint32_t> widths;  // gather keeps one spare buffer per row width
+  for (const auto& fields : {parameterFields(m), momentFields(m), statisticFields(m)})
+    for (auto& f : fields) { words += f.words; widths.insert(f.words); }
+  for (uint32_t w : widths) words += w;
+  if (probes) for (auto& f : probeFields(m)) words += f.words;
+  return words * 4;
 }
 
 struct Densifier::Impl {
