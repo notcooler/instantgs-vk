@@ -143,14 +143,15 @@ TrainResult trainModel(Context& ctx, Model& model, const TrainOptions& opt, cons
     in.stats = s.collect_frequency_stats;
     in.extent = float(extent);
     in.step = uint32_t(i);
-    std::vector<Addr> images, maps;
+    std::vector<Addr> images;
+    std::vector<const Buffer*> maps;
     int w = 0, h = 0;
     for (int row : rows) {
       const Target& t = targets[s.resolution_index][row];
       w = t.width; h = t.height;
       in.cameras.push_back(gpuCamera(views[row].info, w, h));
       images.push_back(t.rgba.addr);
-      if (in.stats) maps.push_back(t.structure.addr);
+      if (in.stats) maps.push_back(&t.structure);
     }
     Cmd& cmd = ctx.begin();
     cmd.zone("forward");

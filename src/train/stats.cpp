@@ -88,6 +88,7 @@ struct FreqStats::Impl {
   Context& ctx;
   float opacity_threshold, grad_threshold, eta_high, eta_low, probe_radius;
   Buffer list;
+  Buffer draw_maps;  // WebGPU only
   // Structure tensor scratch, released by the first update().
   Size scratch_size;
   Buffer full[5], low, level[kLevels], band[kBands], max_trace;
@@ -200,7 +201,7 @@ Buffer FreqStats::structureTensor(const Buffer& target, int width, int height) {
 }
 
 void FreqStats::update(Cmd& cmd, Model& model, const RasterFrame& frame, const RasterInput& in,
-                       const std::vector<Addr>& maps, uint64_t seed, int iteration, const Buffer& gate) {
+                       const std::vector<const Buffer*>& maps, uint64_t seed, int iteration, const Buffer& gate) {
   Impl& m = *impl;
   if (m.scratch_size.w) m.releaseScratch();
   const uint32_t n = model.count, views = uint32_t(in.cameras.size());
@@ -234,8 +235,20 @@ void FreqStats::update(Cmd& cmd, Model& model, const RasterFrame& frame, const R
     const uint32_t low = uint32_t(s), high = uint32_t(s >> 32);
     v.seed0 = pcgHash(low);
     v.seed1 = pcgHash(low ^ 0x9e3779b9u ^ pcgHash(high));
-    v.st_map = maps[i];
+    v.st_map = *maps[i];
   }
+#ifdef __EMSCRIPTEN__
+  // WebGPU binds at most 16 buffers per shader, too few for one map per view: gather the maps of the draw in one.
+  DeviceSize map_bytes = 0;
+  for (const Buffer* map : maps) map_bytes += map->size;
+  if (m.draw_maps.size < map_bytes) m.draw_maps = m.ctx.buffer(map_bytes);
+  map_bytes = 0;
+  for (uint32_t i = 0; i < views; ++i) {
+    cmd.copy(*maps[i], m.draw_maps, maps[i]->size, 0, map_bytes);
+    p.view[i].st_map = m.draw_maps.addr + map_bytes;
+    map_bytes += maps[i]->size;
+  }
+#endif
   cmd.fill(m.list, 0, 0, 16);
   cmd.barrier();
   cmd.dispatch("stats/freq_update", p, groups(n, 256));

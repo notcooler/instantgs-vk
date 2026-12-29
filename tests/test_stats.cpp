@@ -170,11 +170,16 @@ int testUpdate(Context& ctx, FreqStats& stats, const TrainOptions& opt, int view
   const uint64_t seed = 0x123456789abcdefull;
   std::mt19937 rng(views);
   std::uniform_real_distribution<float> u(0, 1);
-  std::vector<uint16_t> map;
-  int bad = testStructure(ctx, stats, W, H, &map, views);
-  if (map.size() & 1) map.push_back(0);
-  std::vector<uint16_t> zero_map(map.size(), 0);
-  const Buffer map_buffer = ctx.bufferFrom(map);
+  std::vector<std::vector<uint16_t>> maps(views);  // different in every view
+  std::vector<Buffer> map_buffers;
+  std::vector<const Buffer*> map_pointers;
+  int bad = 0;
+  for (int v = 0; v < views; ++v) {
+    bad += testStructure(ctx, stats, W, H, &maps[v], views + v);
+    if (maps[v].size() & 1) maps[v].push_back(0);
+    map_buffers.push_back(ctx.bufferFrom(maps[v]));
+  }
+  for (const Buffer& b : map_buffers) map_pointers.push_back(&b);
 
   RasterInput in;
   for (int v = 0; v < views; ++v) {
@@ -227,7 +232,7 @@ int testUpdate(Context& ctx, FreqStats& stats, const TrainOptions& opt, int view
     cmd.fill(model.stats.freq); cmd.fill(model.stats.probe_count); cmd.fill(model.stats.probe_lossgrad);
     for (int r = 0; r < kRounds; ++r) {
       cmd.barrier();
-      stats.update(cmd, model, frame, in, std::vector<Addr>(views, map_buffer.addr), seed, iteration + r, gate);
+      stats.update(cmd, model, frame, in, map_pointers, seed, iteration + r, gate);
     }
   });
   const auto freq = ctx.read<uint16_t>(model.stats.freq, n * 6);
@@ -246,8 +251,8 @@ int testUpdate(Context& ctx, FreqStats& stats, const TrainOptions& opt, int view
   const double fx = W / (2.0 * in.cameras[0].tan_fovx), fy = H / (2.0 * in.cameras[0].tan_fovy);
   const double cx = (W - 1) / 2.0, cy = (H - 1) / 2.0;
   const double grad_scale = W * H / 3.0 / pixelGradientScale(W * H), threshold = 0.1 * opt.structure_grad_threshold;
-  const auto frequency = [&](double x, double y) {
-    return 1e-5 + tapSum(x, y, W, H, [&](int i, int j) { return double(halfToFloat(map[j * W + i])); });
+  const auto frequency = [&](int v, double x, double y) {
+    return 1e-5 + tapSum(x, y, W, H, [&](int i, int j) { return double(halfToFloat(maps[v][j * W + i])); });
   };
   size_t active = 0;
   for (int r = 0; r < kRounds; ++r)
@@ -285,7 +290,7 @@ int testUpdate(Context& ctx, FreqStats& stats, const TrainOptions& opt, int view
       const double u1 = 1 - unit(pcg(i ^ pcg(lo))), u2 = unit(pcg(i ^ pcg(lo ^ 0x9e3779b9u ^ pcg(hi))));
       const double rad = std::sqrt(-2 * std::log(u1)), ex = rad * std::cos(2 * M_PI * u2), ey = rad * std::sin(2 * M_PI * u2);
       const double l11 = std::sqrt(c[0]), l21 = c[1] / l11, l22 = std::sqrt(std::max(1e-6, c[2] - l21 * l21));
-      const double f = frequency(mx + l11 * ex, my + l21 * ex + l22 * ey);
+      const double f = frequency(v, mx + l11 * ex, my + l21 * ex + l22 * ey);
       double a2[3];
       const double eta = lengths((mx - cx) / fx, (my - cy) / fy, 1 / depth, a2) * f;
       uint16_t* o = &wf[i * 6];
@@ -302,7 +307,7 @@ int testUpdate(Context& ctx, FreqStats& stats, const TrainOptions& opt, int view
         const double sx = fx * pc[0] / pc[2] + cx, sy = fy * pc[1] / pc[2] + cy;
         if (sx < 0 || sx >= W || sy < 0 || sy >= H) continue;
         double t2[3];
-        const double e = lengths(pc[0] / pc[2], pc[1] / pc[2], 1 / pc[2], t2) * frequency(sx, sy);
+        const double e = lengths(pc[0] / pc[2], pc[1] / pc[2], 1 / pc[2], t2) * frequency(v, sx, sy);
         const size_t at = size_t(slot[i]) * 27 + cell;
         ++wc[at * 2];
         wc[at * 2 + 1] += e > opt.eta_high_threshold;
