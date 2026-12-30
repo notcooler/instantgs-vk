@@ -27,7 +27,7 @@ export default defineConfig({
         name: 'instantgs-web', version,
         description: 'Trains 3D Gaussian splats from photos in the browser, on WebGPU. A port of InstantGS.',
         keywords: ['gaussian-splatting', '3dgs', 'webgpu', 'colmap', 'photogrammetry'],
-        license: 'Apache-2.0', repository: { type: 'git', url: 'git+https://github.com/notcooler/instantgs-vk.git', directory: 'web' },
+        license: 'Apache-2.0', repository: { type: 'git', url: 'git+https://github.com/rivula/instantgs-vk.git', directory: 'web' },
         type: 'module', main: './index.js', types: './types/package/index.d.ts',
         exports: { '.': { types: './types/package/index.d.ts', default: './index.js' }, './package.json': './package.json' },
       }, null, 2) + '\n');

@@ -70,5 +70,5 @@ export default { optimizeDeps: { exclude: ['instantgs-web'] }, worker: { format:
 ## Credits
 
 The method is [InstantGS](https://github.com/jonggul2/InstantGS) by Kim and Won. This is part of
-[instantgs-vk](https://github.com/notcooler/instantgs-vk), an independent port written by Claude and supervised by
+[instantgs-vk](https://github.com/rivula/instantgs-vk), an independent port written by Claude and supervised by
 notcooler. Apache-2.0; notices for included software are in `THIRD_PARTY_NOTICES.txt`.

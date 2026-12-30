@@ -4,7 +4,7 @@ Choose a COLMAP folder, watch it train on your own GPU, save the result as a PLY
 your computer: the page loads its own files and nothing else.
 
 It is the C++ of this repository compiled to WebAssembly, with its shaders rewritten for WebGPU.
-[PLAN.md](https://github.com/notcooler/instantgs-vk/blob/main/web/PLAN.md) explains the design.
+[PLAN.md](https://github.com/rivula/instantgs-vk/blob/main/web/PLAN.md) explains the design.
 
 ## Requirements
 
@@ -60,7 +60,7 @@ the C++. The version comes from the git tag, as in the native program.
 ## npm package
 
 `npm run build:package` makes `dist-package/`, the package `instantgs-web`: the same trainer with a small typed API for
-other sites ([its README](package/README.md)). Until it is on the npm registry, pack it and install the file:
+other sites ([its README](package/README.md)). To try a build before it is released, pack it and install the file:
 
 ```bash
 npm pack ./dist-package
@@ -68,13 +68,11 @@ npm install ./instantgs-web-<version>.tgz
 ```
 
 Release tags publish it to npm from `ci.yml`, after the GitHub release and without a stored token; a tag like
-`v1.2.3-beta.1` goes to the npm tag `next`. This needs two things once, by an owner of the package:
-
-1. Publish the first version by hand, because npm has no settings for a package that does not exist:
-   `npm publish <URL of the .tgz in the GitHub release> --access public`.
-2. On npmjs.com, in the package's settings under Trusted Publisher, add GitHub Actions with user `notcooler`, repository
-   `instantgs-vk`, workflow `ci.yml`, no environment, and allow `npm publish`. Do this just before the next release:
-   npm drops the setting if nothing is published with it within 2 days.
+`v1.2.3-beta.1` goes to the npm tag `next`. For this an owner of the package has to add a trusted publisher once, on
+npmjs.com in the package's settings: GitHub Actions with organization `rivula`, repository `instantgs-vk`, workflow
+`ci.yml`, no environment, and `npm publish` allowed. Do this just before a release: npm drops the setting if nothing is
+published with it within 2 days. If the repository moves, add a new one and change `repository` in
+`vite.package.config.ts` too, because npm compares that with the repository that publishes.
 
 ## Test
 
