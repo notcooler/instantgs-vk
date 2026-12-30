@@ -1,6 +1,6 @@
 name: build
 # Runs for tags like v1.2.3, not for ordinary pushes. If the tag is on main and the tests pass, it publishes a release
-# with both binaries and the web version. Pull requests and manual runs only build and test.
+# with both binaries and the web version, then the npm package. Pull requests and manual runs only build and test.
 on:
   push:
     tags: ["v*"]
@@ -171,3 +171,26 @@ jobs:
           flags=(); [[ "$TAG" == *-* ]] && flags+=(--prerelease)
           gh release create "$TAG" dist/* --verify-tag --title "instantgs-vk $TAG" --generate-notes "${flags[@]}" \
             --notes "Vulkan port of [InstantGS](https://github.com/jonggul2/InstantGS) by Kim and Won, written by Claude and supervised by notcooler. Needs a GPU driver with Vulkan 1.3. The web version is a folder for any static web server and needs a current desktop Chrome or Edge."
+
+  # No token: npm trusts this workflow file of this repository, see "npm package" in web/README.md. If only this job
+  # fails, it can be run again by itself.
+  npm:
+    if: github.ref_type == 'tag'
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.11.1  # its npm is new enough for trusted publishing (11.5.1)
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: instantgs-npm
+      - name: Publish the tested package
+        run: |
+          dist_tag=latest; [[ "$TAG" == *-* ]] && dist_tag=next
+          npm publish "./instantgs-web-${TAG#v}.tgz" --access public --tag "$dist_tag"
