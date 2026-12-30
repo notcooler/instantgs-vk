@@ -1,0 +1,52 @@
+name: release
+# Publishes a GitHub release with what the builds of the same run made. Called by ci.yml, for tags only.
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  github:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check the tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$TAG is not like v1.2.3"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Package
+        run: |
+          chmod +x artifacts/instantgs-linux-x64/instantgs
+          [ "$(artifacts/instantgs-linux-x64/instantgs --version)" = "instantgs ${TAG#v}" ]
+          mkdir dist
+          for platform in linux-x64 windows-x64; do
+            folder="instantgs-$TAG-$platform"
+            mkdir -p "$folder/licenses"
+            cp artifacts/instantgs-$platform/* README.md LICENSE "$folder/"
+            for f in glfw/LICENSE.md imgui/LICENSE.txt inter/OFL.txt volk/LICENSE.md vulkan-headers/LICENSE.md; do
+              cp "third_party/$f" "$folder/licenses/${f%%/*}-${f##*/}"
+            done
+          done
+          tar -czf "dist/instantgs-$TAG-linux-x64.tar.gz" "instantgs-$TAG-linux-x64"
+          zip -qr "dist/instantgs-$TAG-windows-x64.zip" "instantgs-$TAG-windows-x64"
+          grep -qrF "${TAG#v}" artifacts/instantgs-web/assets/*.wasm
+          mv artifacts/instantgs-web "instantgs-$TAG-web"
+          cp web/README.md "instantgs-$TAG-web/README.md"
+          zip -qr "dist/instantgs-$TAG-web.zip" "instantgs-$TAG-web"
+          [ -f "artifacts/instantgs-npm/instantgs-web-${TAG#v}.tgz" ]
+          cp artifacts/instantgs-npm/*.tgz dist/
+          cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Publish
+        run: |
+          flags=(); [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+          gh release create "$TAG" dist/* --verify-tag --title "instantgs-vk $TAG" --generate-notes "${flags[@]}" \
+            --notes "Vulkan port of [InstantGS](https://github.com/jonggul2/InstantGS) by Kim and Won, written by Claude and supervised by notcooler. Needs a GPU driver with Vulkan 1.3. The web version is a folder for any static web server and needs a current desktop Chrome or Edge."

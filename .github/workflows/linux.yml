@@ -1,0 +1,31 @@
+name: linux
+# Builds the Linux program and tests it on a software GPU. Called by ci.yml.
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # the version comes from the tags
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build glslc mesa-vulkan-drivers vulkan-validationlayers \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev
+      - name: Build
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; fi
+          cmake -B build -G Ninja -DINSTANTGS_TESTS=ON -DINSTANTGS_VERSION="$version" && ninja -C build
+          build/instantgs --version
+      - name: Test on llvmpipe
+        env:
+          INSTANTGS_VALIDATION: 1
+        run: ctest --test-dir build --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instantgs-linux-x64
+          path: build/instantgs

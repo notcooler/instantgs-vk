@@ -1,0 +1,59 @@
+name: web
+# Builds the web version and the npm package, and tests them on a software GPU. Called by ci.yml.
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      EMSDK_VERSION: 7.0.5
+      EMSDK_COMMIT: 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.11.1  # runs TypeScript and has the JSPI flag that the tests use
+      - name: Install a software Vulkan driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libvulkan1 mesa-vulkan-drivers
+          ls /usr/share/vulkan/icd.d/lvp_icd*.json
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          [ "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = "$EMSDK_COMMIT" ]
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+          echo "$RUNNER_TEMP/emsdk/upstream/emscripten" >> "$GITHUB_PATH"
+      - name: Build the C++
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; fi
+          emcmake cmake -S web -B web/build -G Ninja -DINSTANTGS_VERSION="$version" && ninja -C web/build
+      - name: Check and build the page
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm run build
+          npm run build:package
+          npm pack ./dist-package --pack-destination "$RUNNER_TEMP"
+      - name: Test on lavapipe
+        working-directory: web
+        run: |
+          export VK_DRIVER_FILES="$(echo /usr/share/vulkan/icd.d/lvp_icd*.json)"
+          npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instantgs-web
+          path: web/dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instantgs-npm
+          path: ${{ runner.temp }}/instantgs-web-*.tgz
+          if-no-files-found: error

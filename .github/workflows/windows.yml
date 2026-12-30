@@ -1,0 +1,43 @@
+name: windows
+# Builds the Windows program and runs the tests that need no GPU. Called by ci.yml.
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      SDK_VERSION: 1.4.304.0
+      SDK_SHA256: 6a25ee4f2fa880eee3e1b3ac47ac93d10ac1ba459cca3bbbdad049f42d5469f5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the Vulkan SDK (for glslc)
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\vulkan-sdk.exe"
+          $url = "https://sdk.lunarg.com/sdk/download/$env:SDK_VERSION/windows/VulkanSDK-$env:SDK_VERSION-Installer.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:SDK_SHA256) { throw "Vulkan SDK checksum mismatch" }
+          $p = Start-Process -Wait -PassThru $installer -ArgumentList "--root", "C:\VulkanSDK", "--accept-licenses", "--default-answer", "--confirm-command", "install"
+          if ($p.ExitCode) { throw "Vulkan SDK installer failed: $($p.ExitCode)" }
+          "VULKAN_SDK=C:\VulkanSDK" >> $env:GITHUB_ENV
+      - name: Build
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "" }
+          cmake -B build -DINSTANTGS_TESTS=ON "-DINSTANTGS_VERSION=$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build\Release\instantgs.exe --version
+      - name: Test without a GPU
+        env:
+          INSTANTGS_TEST_NO_GPU: 1
+        run: ctest --test-dir build -C Release -R test_data --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instantgs-windows-x64
+          path: build/Release/instantgs.exe
