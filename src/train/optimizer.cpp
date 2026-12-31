@@ -23,6 +23,8 @@ struct StepParams {
 struct CountParams { Addr visible, counts; uint32_t count, views; };
 struct EmaParams { Addr gate, param, residual; uint32_t elements; float weight; };
 
+constexpr DeviceSize kCountBytes = kMaxBatchViews * sizeof(uint32_t);
+
 // Largest EMA update weight before the residuals are rescaled (upstream uses a smaller one to fit them in fp16).
 constexpr double kMaxEmaWeight = 1e6;
 
@@ -45,14 +47,15 @@ struct Optimizer::Impl {
   TrainOptions opt;
   double extent;
   std::vector<IterationSettings> settings;
-  Buffer counts, ema_residuals;  // of opacity, then of scaling from ema_scaling on
+  Buffer counts;  // visible Gaussians of each view, then a copy of the gate (WebGPU only)
+  Buffer ema_residuals;  // of opacity, then of scaling from ema_scaling on
   Addr ema_scaling = 0;
   double ema_beta;
   int ema_start = -1, ema_segment = 1, ema_last = -1;  // EMA covers iterations ema_start + 1 .. ema_last
 
   Impl(Context& c, const TrainOptions& o, float e, const CompiledSchedule& s)
       : ctx(c), opt(o), extent(e), settings(s.settings), ema_beta(float(o.ema_decay)) {
-    counts = ctx.buffer(kMaxBatchViews * sizeof(uint32_t));
+    counts = ctx.buffer(kCountBytes + sizeof(Gate));
     if (ema_beta > 0) ema_segment = 1 + int(std::min(1e9, std::log(kMaxEmaWeight) / -std::log(ema_beta)));
   }
 
@@ -122,6 +125,10 @@ void Optimizer::step(Cmd& cmd, int iteration, Model& model, const RasterFrame& f
   p.counts = s.counts;  // never null: drivers may read it speculatively
   if (p.entropy_weight != 0.0f) {
     cmd.fill(s.counts, 0);
+#ifdef __EMSCRIPTEN__
+    cmd.copy(gate, s.counts, sizeof(Gate), 0, kCountBytes);  // saves a binding, see Context::allocateTogether
+    p.gate = s.counts.addr + kCountBytes;
+#endif
     cmd.barrier();
     cmd.dispatch("optim/count_visible", CountParams{f.visible, s.counts, model.count, views},
                  groups(uint64_t((model.count + 31) / 32) * views, 64));

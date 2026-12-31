@@ -1,5 +1,6 @@
 // Runs C++ programs on WebGPU, in Node with Dawn (npm webgpu) or in an installed Chrome with a profile of its own:
 //   node --experimental-wasm-jspi web/tests/run.ts [--chrome] [--build DIR] [test_core ...]     default: every test
+//   INSTANTGS_STORAGE_BUFFERS=10 node ...            as on a GPU that allows only 10 storage buffers per shader (Macs)
 //   ... [--scene FOLDER] instantgs -- train -s /scene -m /out --eval                             one program
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

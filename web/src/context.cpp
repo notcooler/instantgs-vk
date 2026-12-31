@@ -61,7 +61,7 @@ void release(Context& ctx, const NativeContext::Dead& d) {
 }  // namespace
 
 Buffer::~Buffer() {
-  if (!handle) return;
+  if (!handle || whole) return;  // the last slice releases the whole
   const NativeContext::Dead d{handle, mapped, size};
   if (ctx->recording) ctx->dead.push_back(d); else release(*ctx, d);
 }
@@ -102,6 +102,24 @@ Buffer Context::buffer(DeviceSize bytes, Mem mem) {
   return b;
 }
 
+void Context::allocateTogether(const std::vector<Part>& parts) {
+  const auto rounded = [](DeviceSize bytes) { return std::max<DeviceSize>(16, (bytes + 15) & ~DeviceSize(15)); };
+  DeviceSize total = 0;
+  for (auto& p : parts) { *p.buffer = Buffer{}; total += rounded(p.bytes); }
+  const auto whole = std::make_shared<Buffer>(buffer(total));
+  DeviceSize at = 0;
+  for (auto& p : parts) {
+    Buffer& b = *p.buffer;
+    b.handle = whole->handle;
+    b.offset = at;
+    b.whole = whole;
+    b.ctx = this;
+    b.addr = whole->addr + at;
+    b.size = rounded(p.bytes);
+    at += b.size;
+  }
+}
+
 Cmd& Context::begin() {
   if (recording) throw std::logic_error("Context::begin: a command buffer is already being recorded");
   while (ring.size() < size_t(kFramesInFlight)) {
@@ -139,7 +157,7 @@ void Context::run(const std::function<void(Cmd&)>& record) {
 
 void Context::upload(const Buffer& dst, const void* data, size_t bytes, DeviceSize off) {
   if (recording) throw std::logic_error("Context::upload while recording");
-  if (bytes) check(gpuWrite(dst.handle, data, bytes, double(off)));
+  if (bytes) check(gpuWrite(dst.handle, data, bytes, double(dst.offset + off)));
 }
 
 void Context::download(const Buffer& src, void* data, size_t bytes, DeviceSize off) {
@@ -158,17 +176,18 @@ void Cmd::dispatchRaw(const std::string& name, const void* params, size_t bytes,
 
 void Cmd::dispatchIndirectRaw(const std::string& name, const void* params, size_t bytes, const Buffer& args,
                               DeviceSize offset, const std::vector<uint32_t>& spec) {
-  check(gpuDispatchIndirect(name.c_str(), params, bytes, args.handle, double(offset), spec.data(), spec.size()));
+  check(gpuDispatchIndirect(name.c_str(), params, bytes, args.handle, double(args.offset + offset), spec.data(),
+                            spec.size()));
 }
 
 void Cmd::barrier() {}  // WebGPU orders dependent work itself
 
 void Cmd::fill(const Buffer& b, uint32_t v, DeviceSize off, DeviceSize bytes) {
-  check(gpuFill(b.handle, v, double(off), double(std::min(bytes, b.size - std::min(off, b.size)))));
+  check(gpuFill(b.handle, v, double(b.offset + off), double(std::min(bytes, b.size - std::min(off, b.size)))));
 }
 
 void Cmd::copy(const Buffer& s, const Buffer& d, DeviceSize bytes, DeviceSize so, DeviceSize to) {
-  if (bytes) check(gpuCopy(s.handle, d.handle, double(bytes), double(so), double(to)));
+  if (bytes) check(gpuCopy(s.handle, d.handle, double(bytes), double(s.offset + so), double(d.offset + to)));
 }
 
 void Cmd::zone(const char* name) {

@@ -52,6 +52,11 @@ struct Rasterizer::Impl {
     b = ctx.buffer(bytes);
   }
 
+  void growTogether(const std::vector<Context::Part>& parts) {
+    if (std::any_of(parts.begin(), parts.end(), [](auto& p) { return p.buffer->size < p.bytes; }))
+      ctx.allocateTogether(parts);
+  }
+
   void setPairs(uint32_t cap) {
     for (Buffer* b : {&pair_tile[0], &pair_tile[1], &pair_splat[0], &pair_splat[1]}) *b = Buffer{};
     for (Buffer* b : {&pair_tile[0], &pair_tile[1], &pair_splat[0], &pair_splat[1]}) *b = ctx.buffer(uint64_t(cap) * 4);
@@ -88,13 +93,13 @@ void Rasterizer::reserve(uint32_t gaussians, int views, int width, int height, b
   RasterFrame& f = s.frame;
   s.grow(f.means_conic_opacity, splats * 16);
   s.grow(f.rgb_opacity, splats * 8);
-  for (Buffer* b : {&s.tile_count, &s.depth_key, &s.keys[0], &s.keys[1], &s.ids[0], &s.ids[1], &s.offsets, &s.large})
+  for (Buffer* b : {&s.keys[0], &s.keys[1], &s.ids[0], &s.ids[1], &s.offsets, &s.large})
     s.grow(*b, splats * 4);
+  s.growTogether({{&s.tile_count, splats * 4}, {&s.depth_key, splats * 4}});
   s.grow(s.ranges, tiles * 8);
   s.grow(f.color, pixels * 8);
   if (training) {
-    s.grow(f.visible, (splats + 31) / 32 * 4);
-    s.grow(f.clamped, splats);
+    s.growTogether({{&f.visible, (splats + 31) / 32 * 4}, {&f.clamped, splats}});
     s.grow(s.total, pixels * 12);
     s.grow(f.pixel_grad, pixels * 8);
     s.grow(f.grads, splats * sizeof(ProjGrad));

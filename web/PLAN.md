@@ -100,7 +100,12 @@ is done by `gpu.ts`, which Node and browsers run as it is; `shader.ts` assembles
 * `pack2x16float` may round either way: port `packHalf`.
 * There is no `isinf`, and compilers may assume that infinities do not occur: test the bits.
 * The optimizer needed 21 buffers. The four geometry moments now share a buffer, so do the two EMA residuals, and the
-  cameras are in the parameter block, in both versions. That leaves 16 with statistics, entropy and EMA all on.
+  cameras are in the parameter block, in both versions. That left 16 with statistics, entropy and EMA all on.
+* **At most 10 storage buffers per shader**, which is all that Chrome allows on Macs. `Context::allocateTogether` makes
+  buffers of one element type slices of one GPU buffer: positions, scales, colours and opacities (with the densifier's
+  spares), `visible` and `clamped`, `tile_count` and `depth_key`. The optimizer (with entropy) and `freq_update` read a
+  copy of the gate from a buffer that they bind anyway. The optimizer has no room for statistics and EMA in one step;
+  no schedule needs that. `INSTANTGS_STORAGE_BUFFERS=10` makes the tests run with this limit, as CI does.
 * Otherwise `docs/CONTRACT.md` applies: port formulas, constants and order exactly.
 
 ### Memory
@@ -217,7 +222,7 @@ Firefox and Safari (they may offer fewer storage buffers and no JSPI: check firs
 |---|---|---|
 | Browser overhead makes backward or sorting much slower | Gate after phase 2 | Compare with the checks switched off by a developer flag to find the cause; smaller shared memory; subgroups |
 | Slow shader compilation on the first visit | Phase 2 | Compile in parallel while photos load |
-| Other GPUs expose fewer than 16 storage buffers | Phase 4, needs testers | Merge more buffers with the mechanism above |
+| Other GPUs expose fewer than 16 storage buffers | Seen on Macs (10) | Done down to 10, see the rules for shaders; fewer needs more merging |
 | Shader drift between GLSL and WGSL | Always | Same tests for both; a CI check that every GLSL file has a WGSL twin or is on the exception list |
 
 ## Decision for the user

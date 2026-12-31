@@ -82,6 +82,7 @@ In `web`, after the build:
 |---|---|
 | `npm run check` | types, and that every compute shader has a WebGPU version or a listed reason |
 | `npm test` | the WebGPU layer and the C++ tests, in Node |
+| `INSTANTGS_STORAGE_BUFFERS=10 npm test` | the C++ tests as on a GPU that allows only 10 storage buffers per shader, as Chrome does on Macs |
 | `npm run test:chrome` | the C++ tests in the installed Chrome |
 | `node tests/package.test.ts SCENE` | installs the built package in a new project and trains with it |
 | `node tests/app.test.ts SCENE` | uses the page like a person, with a COLMAP folder |

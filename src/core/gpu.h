@@ -113,6 +113,11 @@ struct Context : NativeContext {
   Context(const Context&) = delete;
 
   Buffer buffer(DeviceSize bytes, Mem mem = Mem::Device);  // bytes==0 is allocated as 16; contents undefined
+  // Allocates several device buffers and assigns them; what they held is released first. In WebGPU they are slices of
+  // one GPU buffer, so a shader needs only one binding for all of them (Chrome allows 10 on Macs). Shaders must then
+  // see one element type: f32 and vec3f go together, as do u32 and atomic u32.
+  struct Part { Buffer* buffer; DeviceSize bytes; };
+  void allocateTogether(const std::vector<Part>& parts);
 
   // Asynchronous path. begin() blocks only when kFramesInFlight submissions are still running.
   static constexpr int kFramesInFlight = 4;

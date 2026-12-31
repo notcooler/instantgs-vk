@@ -17,6 +17,7 @@ export class Gpu {
   messages: string[] = [];           // everything WebGPU complained about
   zones = new Map<string, number>(); // milliseconds, if profiling
   profile = false;
+  maxStorageBuffers = Infinity;      // per shader; for tests, to behave like a GPU that allows fewer
   description = '';
 
   #sources: Map<string, string>;
@@ -66,10 +67,10 @@ export class Gpu {
         if (!navigator.gpu.wgslLanguageFeatures.has(feature)) throw new Error(`this browser is too old: no ${feature}`);
       const l = adapter.limits, wanted: GPUFeatureName[] = ['timestamp-query'];
       const features = wanted.filter(f => adapter.features.has(f));
-      this.#limit = l.maxStorageBuffersPerShaderStage;
+      this.#limit = Math.min(l.maxStorageBuffersPerShaderStage, this.maxStorageBuffers);
       this.#device = await adapter.requestDevice({ requiredFeatures: features, requiredLimits: {
         maxBufferSize: l.maxBufferSize, maxStorageBufferBindingSize: l.maxStorageBufferBindingSize,
-        maxStorageBuffersPerShaderStage: l.maxStorageBuffersPerShaderStage,
+        maxStorageBuffersPerShaderStage: this.#limit,
         maxComputeWorkgroupStorageSize: l.maxComputeWorkgroupStorageSize,
         maxComputeInvocationsPerWorkgroup: l.maxComputeInvocationsPerWorkgroup,
         maxComputeWorkgroupSizeX: l.maxComputeWorkgroupSizeX, maxComputeWorkgroupSizeY: l.maxComputeWorkgroupSizeY,

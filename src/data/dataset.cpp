@@ -264,9 +264,11 @@ GpuCamera gpuCamera(const CameraInfo& c, int width, int height) {
 void uploadModel(Context& ctx, const HostModel& h, Model& model) {
   model = Model{};
   model.count = model.capacity = uint32_t(h.count);
+  ctx.allocateTogether({{&model.g.xyz, h.xyz.size() * 4}, {&model.g.opacity, h.opacity.size() * 4},
+                        {&model.g.scaling, h.scaling.size() * 4}, {&model.g.dc, h.dc.size() * 4}});
   const auto put = [&](const std::vector<float>& v, Buffer& b) {
     const size_t bytes = v.size() * 4, chunk = size_t(64) << 20;
-    b = ctx.buffer(bytes);
+    if (!b) b = ctx.buffer(bytes);
     for (size_t at = 0; at < bytes; at += chunk)
       ctx.upload(b, reinterpret_cast<const char*>(v.data()) + at, std::min(chunk, bytes - at), at);
   };
