@@ -141,36 +141,9 @@ but no user or full path. `--check_only` stops after the checks; `instantgs benc
 
 ## Results
 
-Measured on an AMD Radeon RX 6600 (8 GB, Windows 11, driver 26.12.1) with the packed state, full-size images, scored on
-the held-out views with `instantgs eval`:
-
-| Default preset | Training | PSNR | SSIM | LPIPS | Gaussians |
-|---|---|---|---|---|---|
-| truck | 12.6 s | 25.42 | 0.889 | 0.141 | 0.94M |
-| train | 12.5 s | 21.78 | 0.825 | 0.207 | 0.68M |
-| **Tanks&Temples average, this port** | **12.5 s** | **23.60** | **0.857** | **0.174** | **0.81M** |
-| Tanks&Temples average, original (its README) | | 23.58 | 0.857 | 0.172 | 0.8M |
-| drjohnson | 7.4 s | 29.56 | 0.906 | 0.258 | 0.93M |
-| playroom | 5.6 s | 30.82 | 0.913 | 0.252 | 0.59M |
-
-| Quality preset | Training | PSNR | SSIM | LPIPS | Gaussians |
-|---|---|---|---|---|---|
-| truck | 49.7 s | 26.21 | 0.900 | 0.117 | 1.99M |
-| train | 43.2 s | 22.90 | 0.848 | 0.177 | 1.39M |
-| drjohnson | 28.3 s | 29.95 | 0.913 | 0.234 | 1.85M |
-| playroom | 21.6 s | 30.93 | 0.916 | 0.234 | 1.28M |
-
-`instantgs bench` on the same card, median of three runs:
-
-| | packed | full |
-|---|---|---|
-| truck, training | 12.69 s | 15.68 s |
-| truck, peak memory | 2.4 GiB | 3.8 GiB |
-| built-in scene, training | 3.53 s | 3.92 s |
-
-On truck the backward pass takes 42% of the GPU time, the tile sort 14%, blending 13% and Adam 12%. This card has no
-atomic float addition in buffers, so it runs the compare-and-swap shaders. The original's subsecond training time was
-measured on other hardware and is not claimed here. The nine Mip-NeRF 360 scenes have not been run.
+On an AMD Radeon RX 6600 the default preset trains the Tanks&Temples scenes in 12.5 s on average, at 23.60 dB PSNR (the
+original's README: 23.58 dB). All results, also for the quality preset, the browser and an Apple M1, are in
+[docs/benchmark.md](https://github.com/rivula/instantgs-vk/blob/main/docs/benchmark.md).
 
 ## In the browser
 
@@ -179,22 +152,12 @@ photos stay on the computer. It is the same C++ as WebAssembly with the shaders 
 host it: [web/README.md](web/README.md). To use it in a page of your own there is an npm package,
 [instantgs-web](web/package/README.md): `npm install instantgs-web`.
 
-Measured on the same RX 6600 with Chrome 159 and a still live view, against this program with the same options
-(`--compact_box_mult 0.7 --lambda_dssim 1`, full size, so Deep Blending differs from the table above):
+On the RX 6600 it takes 2 to 4 s longer per scene than the native program, at the same quality. It has also trained on an
+Apple M1, with a change that is not in version 0.2.1. Numbers:
+[docs/benchmark.md](https://github.com/rivula/instantgs-vk/blob/main/docs/benchmark.md).
 
-| | Browser | Native | PSNR, browser / native |
-|---|---|---|---|
-| truck | 15.1 s | 12.5 s | 25.42 / 25.42 |
-| train | 14.5 s | 12.4 s | 21.83 / 21.79 |
-| drjohnson | 16.2 s | 13.0 s | 29.52 / 29.50 |
-| playroom | 12.6 s | 10.0 s | 30.87 / 30.86 |
-| 1,534 drone photos with lens distortion, 960x540 | 21.9 s | 17.5 s | 19.89 / 19.86 |
-
-These are training times. The first training after opening the page takes about 3 s longer, because it compiles the
-shaders (included in the last row), and reading the photos comes on top: 2 to 5 s for the first four, 89 s for the 1,534
-photos in 4K. Moving the camera all the time while training costs about 5%.
-
-LPIPS, `--precision full` and fisheye cameras are not available there. Firefox, Safari and other GPUs have not been tried.
+LPIPS, `--precision full` and fisheye cameras are not available there. Firefox, Safari and other GPUs have not been
+tried.
 
 ## Releases
 
