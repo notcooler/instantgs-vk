@@ -21,6 +21,7 @@ static_assert(sizeof(GpuCamera) == 112);
 
 // Structure of arrays, float32, `capacity` elements allocated, `count` live.
 struct GaussianBuffers {
+  // xyz, opacity, scaling, dc and the spares are allocated together (Context::allocateTogether).
   Buffer xyz;        // vec3
   Buffer opacity;    // float, logit
   Buffer scaling;    // vec3, log
@@ -28,6 +29,7 @@ struct GaussianBuffers {
   Buffer dc;         // vec3
   Buffer sh_rest;    // float[45]: coefficient-major, rest[c * 3 + channel], c in 0..14 (NOT the PLY order);
                      // Model::packed: uint[12], see shaders/common/packed.glsl
+  Buffer spare_vec3, spare_float;  // where the densifier writes reordered rows; empty when only rendering
 };
 
 // Adam state. Pairs are (first moment, sqrt of second moment) exactly as upstream keeps them ("root").

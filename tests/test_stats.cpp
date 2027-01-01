@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <functional>
 #include <random>
+#include "together.h"
 #include "train/stats.h"
 using namespace igs;
 
@@ -213,8 +214,7 @@ int testUpdate(Context& ctx, FreqStats& stats, const TrainOptions& opt, int view
 
   Model model;
   model.count = model.capacity = model.probe_slots = n;
-  model.g.opacity = ctx.bufferFrom(opacity);
-  model.g.scaling = ctx.bufferFrom(scaling);
+  uploadTogether(ctx, {{&model.g.opacity, opacity}, {&model.g.scaling, scaling}});
   model.g.rotation = ctx.bufferFrom(rotation);
   model.stats.freq = ctx.buffer(n * 12);
   model.stats.probe_count = ctx.buffer(n * 27 * 4);

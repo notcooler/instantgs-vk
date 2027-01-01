@@ -11,6 +11,7 @@ export async function runProgram(factory: (options: object) => Promise<any>, sou
                                  echo?: (line: string) => void): Promise<Result> {
   let module: any, output = '';
   const gpu = new Gpu(sources, () => module.HEAPU8), print = (line: string) => { output += line + '\n'; echo?.(line); };
+  if (env.INSTANTGS_STORAGE_BUFFERS) gpu.maxStorageBuffers = Number(env.INSTANTGS_STORAGE_BUFFERS);
   const start = performance.now();
   let code: number;
   try {

@@ -20,6 +20,16 @@ std::vector<Field> parameterFields(Model& m) {
   return {{&m.g.xyz, 3}, {&m.g.dc, 3}, {&m.g.sh_rest, uint32_t(m.packed ? kPackedRestWords : kShRest)}, {&m.g.opacity, 1}, {&m.g.scaling, 3},
           {&m.g.rotation, 4}};
 }
+// Those of the parameters that are allocated together, each followed by its spare.
+std::vector<Field> sharedFields(Model& m) {
+  return {{&m.g.xyz, 3}, {&m.g.dc, 3}, {&m.g.scaling, 3}, {&m.g.spare_vec3, 3}, {&m.g.opacity, 1},
+          {&m.g.spare_float, 1}};
+}
+bool isSpare(const Model& m, const Buffer* b) { return b == &m.g.spare_vec3 || b == &m.g.spare_float; }
+bool isShared(Model& m, const Buffer* b) {
+  for (auto& f : sharedFields(m)) if (f.buffer == b) return true;
+  return false;
+}
 std::vector<Field> momentFields(Model& m) {
   const uint32_t pair = m.packed ? 1 : 2, sh = m.packed ? 1 : 4;
   return {{&m.adam.geometry, kGeometryMoments * pair}, {&m.adam.sh, kShStateRows * sh}};
@@ -44,7 +54,14 @@ void allocateModel(Context& ctx, Model& m, uint32_t capacity, bool training) {
     m.adam = {};
     m.stats = {};
   }
-  for (auto& f : fields) *f.buffer = ctx.buffer(DeviceSize(capacity) * f.words * 4);
+  std::vector<Context::Part> shared;
+  for (auto& f : sharedFields(m)) {
+    if (training || !isSpare(m, f.buffer)) shared.push_back({f.buffer, DeviceSize(capacity) * f.words * 4});
+    else *f.buffer = Buffer{};
+  }
+  ctx.allocateTogether(shared);
+  for (auto& f : fields)
+    if (!isShared(m, f.buffer)) *f.buffer = ctx.buffer(DeviceSize(capacity) * f.words * 4);
   ctx.run([&](Cmd& c) { for (auto& f : fields) c.fill(*f.buffer, 0); });
 }
 
@@ -52,9 +69,10 @@ uint64_t trainingRowBytes(bool packed, bool probes) {
   Model m;
   m.packed = packed;
   uint64_t words = 0;
-  std::set<uint32_t> widths;  // gather keeps one spare buffer per row width
+  std::set<uint32_t> widths;  // gather keeps one spare buffer per row width, apart from the shared ones
+  for (auto& f : sharedFields(m)) words += f.words;
   for (const auto& fields : {parameterFields(m), momentFields(m), statisticFields(m)})
-    for (auto& f : fields) { words += f.words; widths.insert(f.words); }
+    for (auto& f : fields) if (!isShared(m, f.buffer)) { words += f.words; widths.insert(f.words); }
   for (uint32_t w : widths) words += w;
   if (probes) for (auto& f : probeFields(m)) words += f.words;
   return words * 4;
@@ -109,7 +127,22 @@ struct Densifier::Impl {
       });
       *f.buffer = std::move(next);
     };
-    for (auto& f : parameterFields(m)) move(f, m.count);
+    Model next;  // for its shared buffers
+    std::vector<Context::Part> parts;
+    m.g.spare_vec3 = Buffer{};
+    m.g.spare_float = Buffer{};
+    const std::vector<Field> from = sharedFields(m), to = sharedFields(next);
+    for (auto& f : to) parts.push_back({f.buffer, wanted * f.words * 4});
+    ctx.allocateTogether(parts);
+    ctx.run([&](Cmd& c) {
+      for (size_t i = 0; i < to.size(); ++i) {
+        const DeviceSize used = *from[i].buffer ? DeviceSize(m.count) * to[i].words * 4 : 0;
+        if (used) c.copy(*from[i].buffer, *to[i].buffer, used);
+        if (used < to[i].buffer->size) c.fill(*to[i].buffer, 0, used);
+      }
+    });
+    for (size_t i = 0; i < to.size(); ++i) *from[i].buffer = std::move(*to[i].buffer);
+    for (auto& f : parameterFields(m)) if (!isShared(m, f.buffer)) move(f, m.count);
     for (auto& f : momentFields(m)) move(f, m.count);
     for (auto& f : statisticFields(m)) move(f, m.count);
     for (auto& f : probeFields(m)) move(f, m.probe_slots);
@@ -132,17 +165,18 @@ struct Densifier::Impl {
   }
 
   // Rewrites every field in the given order. A field takes the spare buffer of its width as its new storage and leaves
-  // its old one as the spare, so fields of one width follow each other in waves.
+  // its old one as the spare, so fields of one width follow each other in waves. The shared fields have spares of their
+  // own, so that they stay in the GPU buffer they share.
   void gather(Cmd& c, Model& m, std::vector<GatherField> fields, Addr order, uint32_t n, uint32_t reset_meta = 0,
               uint32_t append_start = kNone, Addr parent = 0) {
     std::erase_if(fields, [](const GatherField& f) { return !*f.buffer || f.live_words == 0; });
     while (!fields.empty()) {
       std::vector<GatherField> later;
-      std::map<uint32_t, bool> used;
+      std::set<Buffer*> used;
       for (auto& f : fields) {
-        if (used[f.words]) { later.push_back(f); continue; }
-        used[f.words] = true;
-        Buffer& s = spareFor(c, f.words, m.capacity);
+        Buffer& s = !isShared(m, f.buffer) ? spareFor(c, f.words, m.capacity)
+                    : f.words == 3 ? m.g.spare_vec3 : m.g.spare_float;
+        if (!used.insert(&s).second) { later.push_back(f); continue; }
         c.dispatch("densify/gather", GatherParams{*f.buffer, s, order, parent, n, f.live_words, f.mode,
             f.append_map ? append_start : kNone, reset_meta}, groups(n, kLocal), 1, 1, {f.words});
         f.buffer->swap(s);

@@ -328,6 +328,11 @@ void Context::run(const std::function<void(Cmd&)>& record) {
   wait(submit(c));
 }
 
+void Context::allocateTogether(const std::vector<Part>& parts) {  // no bindings here, so nothing to save
+  for (auto& p : parts) *p.buffer = Buffer{};
+  for (auto& p : parts) *p.buffer = buffer(p.bytes);
+}
+
 void Context::upload(const Buffer& dst, const void* data, size_t bytes, VkDeviceSize off) {
   if (!bytes) return;
   Buffer s = buffer(bytes, Mem::Upload);

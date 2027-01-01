@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <random>
 #include "raster/raster.h"
+#include "together.h"
 #include "train/packed.h"
 using namespace igs;
 
@@ -193,8 +194,8 @@ void shade(const std::vector<Splat>& s, const std::vector<int>& list, int x, int
 Model upload(Context& ctx, const Host& h) {
   Model m;
   m.count = m.capacity = h.n;
-  m.g.xyz = ctx.bufferFrom(h.xyz); m.g.opacity = ctx.bufferFrom(h.op); m.g.scaling = ctx.bufferFrom(h.sc);
-  m.g.rotation = ctx.bufferFrom(h.rot); m.g.dc = ctx.bufferFrom(h.dc); m.g.sh_rest = ctx.bufferFrom(h.rest);
+  uploadTogether(ctx, {{&m.g.xyz, h.xyz}, {&m.g.opacity, h.op}, {&m.g.scaling, h.sc}, {&m.g.dc, h.dc}});
+  m.g.rotation = ctx.bufferFrom(h.rot); m.g.sh_rest = ctx.bufferFrom(h.rest);
   return m;
 }
 

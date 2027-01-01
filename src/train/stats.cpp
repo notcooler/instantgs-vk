@@ -238,7 +238,7 @@ void FreqStats::update(Cmd& cmd, Model& model, const RasterFrame& frame, const R
     v.st_map = *maps[i];
   }
 #ifdef __EMSCRIPTEN__
-  // WebGPU binds at most 16 buffers per shader, too few for one map per view: gather the maps of the draw in one.
+  // WebGPU binds at most 10 to 16 buffers per shader, too few for one map per view: gather the maps of the draw in one.
   DeviceSize map_bytes = 0;
   for (const Buffer* map : maps) map_bytes += map->size;
   if (m.draw_maps.size < map_bytes) m.draw_maps = m.ctx.buffer(map_bytes);
@@ -248,8 +248,15 @@ void FreqStats::update(Cmd& cmd, Model& model, const RasterFrame& frame, const R
     p.view[i].st_map = m.draw_maps.addr + map_bytes;
     map_bytes += maps[i]->size;
   }
+  for (uint32_t i = views; i < uint32_t(kMaxBatchViews); ++i) p.view[i].st_map = m.draw_maps;  // null needs a binding
 #endif
   cmd.fill(m.list, 0, 0, 16);
+#ifdef __EMSCRIPTEN__
+  // One binding less for freq_update: the overflow flag travels in the last word of the list's header, which only
+  // freq_args overwrites, later.
+  cmd.copy(gate, m.list, 4, 0, 12);
+  p.gate = m.list.addr + 12;
+#endif
   cmd.barrier();
   cmd.dispatch("stats/freq_update", p, groups(n, 256));
   if (!model.probes) return;

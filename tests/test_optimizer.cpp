@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include "together.h"
 #include "train/optimizer.h"
 #include "train/packed.h"
 using namespace igs;
@@ -110,11 +111,11 @@ struct Scene {
     auto pick = [&](int first, int size) {
       std::vector<float> o;
       for (auto& g : cpu) for (int k = 0; k < size; ++k) o.push_back(float(g.p[first + k]));
-      return ctx.bufferFrom(o);
+      return o;
     };
-    model.g.xyz = pick(0, 3); model.g.scaling = pick(3, 3); model.g.rotation = pick(6, 4);
-    model.g.opacity = pick(10, 1);
-    model.g.dc = pick(11, 3); model.g.sh_rest = pick(kP, 45);
+    const auto xyz = pick(0, 3), scaling = pick(3, 3), opacity = pick(10, 1), dc = pick(11, 3);
+    uploadTogether(ctx, {{&model.g.xyz, xyz}, {&model.g.scaling, scaling}, {&model.g.opacity, opacity}, {&model.g.dc, dc}});
+    model.g.rotation = ctx.bufferFrom(pick(6, 4)); model.g.sh_rest = ctx.bufferFrom(pick(kP, 45));
     model.packed = packed;
     auto zeros = [&](int words) { return ctx.bufferFrom(std::vector<uint32_t>(size_t(n) * words)); };
     model.adam.geometry = zeros(2 * kGeometryMoments); model.adam.sh = zeros(64);
@@ -149,7 +150,8 @@ struct Scene {
       g.opacity = float(uni(-1e-3, 1e-3));
       abs[i * 2] = float(uni(0, 1e-3)); abs[i * 2 + 1] = float(uni(0, 1e-3));
     }
-    f.visible = ctx.bufferFrom(visible); f.clamped = ctx.bufferFrom(clamped); f.grads = ctx.bufferFrom(grads);
+    uploadTogether(ctx, {{&f.visible, visible}, {&f.clamped, clamped}});
+    f.grads = ctx.bufferFrom(grads);
     f.grads_abs = ctx.bufferFrom(abs);
   }
 
@@ -356,6 +358,8 @@ int main() {
     IterationSettings set;
     set.entropy_weight = 0.03; set.collect_densification_stats = true; set.scale_reg = 1e-7f; set.sh_degree = 1;
     sch.settings.assign(oe.iterations + 1, set);
+    // As in every schedule, the statistics end before the EMA starts: WebGPU on Macs has no binding left for both.
+    for (size_t i = 2; i < sch.settings.size(); ++i) sch.settings[i].collect_densification_stats = false;
     std::vector<float> finals[2];
     for (int replay = 0; replay < 2; ++replay) {
       rng.seed(99);
@@ -364,6 +368,15 @@ int main() {
       std::vector<RasterFrame> frames(31);
       for (int it = 0; it <= 30; ++it) { s.randomGrads(); frames[it] = std::move(s.f); }
       auto step = [&](int it) { ctx.run([&](Cmd& m) { opt.step(m, it + 1, s.model, frames[it], s.in, s.gate); }); };
+      auto gated = [&](int it) {
+        const auto before = s.state();
+        uint32_t on[4] = {1, uint32_t(it), 0, 0}, off[4] = {};
+        ctx.upload(s.gate, on, 16);
+        step(it); if (it) step(it + 1);
+        check("gated steps changed state", before != s.state(), 0);
+        ctx.upload(s.gate, off, 16);
+      };
+      if (replay) gated(0);  // with statistics
       step(0);
       ctx.run([&](Cmd& m) { opt.startEma(m, 1, s.model); });
       auto params = [&] {
@@ -374,14 +387,7 @@ int main() {
       auto p0 = params();
       std::vector<double> ema(p0.begin(), p0.end());
       for (int it = 1; it <= 30; ++it) {
-        if (replay && (it == 5 || it == 21)) {  // 21 starts a segment
-          const auto before = s.state();
-          uint32_t on[4] = {1, uint32_t(it), 0, 0}, off[4] = {};
-          ctx.upload(s.gate, on, 16);
-          step(it); step(it + 1);
-          check("gated steps changed state", before != s.state(), 0);
-          ctx.upload(s.gate, off, 16);
-        }
+        if (replay && (it == 5 || it == 21)) gated(it);  // 21 starts a segment
         step(it);
         auto q = params();
         for (size_t k = 0; k < q.size(); ++k) ema[k] = 0.5 * ema[k] + 0.5 * q[k];
