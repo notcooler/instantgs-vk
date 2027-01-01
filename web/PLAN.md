@@ -186,7 +186,7 @@ The live view uses the trainer's own rasterizer, so what is shown is exactly wha
 
 ### 4. Real scenes and hardening (one agent): done
 
-* Results are in the README. The live view costs under 1% when still and 5% when moved all the time.
+* Results are in `docs/benchmark.md`. The live view costs under 1% when still and 5% when moved all the time.
 * `web/tests/failures.ts`: a crashed GPU process, a request for too much memory and a background tab are handled.
 * `web/tests/soak.ts`: 38 trainings without a crash or growing memory, 12 of them with two browsers at once. One crash
   of the page ("Page crashed") was seen during development, while other work was running, and never again; the cause is
